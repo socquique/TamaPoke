@@ -226,6 +226,18 @@ TEST(tick, sobrepeso_se_quema_solo) {
   CHECK_EQ(p.weight, (uint8_t)20);  // -1 cada 3 minutos
 }
 
+// uint8_t: sin tope, el descuido 256 volvia a 0 y la mascota abandonada quedaba como perfecta
+TEST(tick, los_descuidos_topan_en_255) {
+  Pet p;
+  makePet(p, 4);
+  p.careMistakes = 254;
+  setStats(p, 0, 0, 0, 0);
+  advance(p, 1);
+  CHECK_EQ(p.careMistakes, (uint8_t)255);
+  advance(p, 61);
+  CHECK_MSG(p.careMistakes == 255, "sin tope volvia a 0 y borraba todos los descuidos");
+}
+
 TEST(tick, descuido_cuenta_una_vez_por_hora) {
   Pet p;
   makePet(p, 4);
@@ -634,6 +646,32 @@ TEST(streak, un_dia_perdido_reinicia) {
   p.caress();
   CHECK_EQ(p.streak, (uint16_t)1);
   CHECK_MSG(p.bestStreak == 2, "el record de racha se conserva");
+}
+
+TEST(streak, la_hora_que_vuelve_atras_un_dia_no_reinicia) {
+  Pet p;
+  makePet(p, 4);
+  p.setClock(100u * 86400);
+  p.caress();
+  p.setClock(101u * 86400 + 60);  // el reloj iba adelantado: ya era "mañana" a las 00:01
+  p.caress();
+  CHECK_EQ(p.streak, (uint16_t)2);
+  p.setClock(101u * 86400 - 60);  // se pone en hora: vuelve a ser ayer, 23:59
+  p.caress();
+  CHECK_MSG(p.streak == 2, "un dia atras no cuenta como hueco: la racha sigue");
+  p.setClock(102u * 86400);
+  p.caress();
+  CHECK_EQ(p.streak, (uint16_t)3);
+}
+
+TEST(streak, la_hora_muy_atras_si_reinicia) {
+  Pet p;
+  makePet(p, 4);
+  p.setClock(100u * 86400);
+  p.caress();
+  p.setClock(90u * 86400);  // diez dias atras: el reloj estaba mal, se empieza de nuevo
+  p.caress();
+  CHECK_EQ(p.streak, (uint16_t)1);
 }
 
 TEST(streak, sin_reloj_no_hay_racha) {

@@ -166,7 +166,7 @@ void Pet::tick() {
   // cuidado (con enfriamiento para no contar el mismo descuido cada minuto)
   if (mistakeCooldown > 0) mistakeCooldown--;
   if (lowestStat() <= 10 && mistakeCooldown == 0) {
-    careMistakes++;
+    if (careMistakes < 255) careMistakes++;  // uint8_t: con tope, que no vuelva a 0 (como #48)
     mistakeCooldown = 60;
     if (bond > 1) bond--;  // el descuido enfria el vinculo, pero sin arrasarlo:
                            // a -3 cada 30 min se perdia mucho mas de lo que se
@@ -267,7 +267,9 @@ int Pet::careBonus() const {
 void Pet::registerCare() {
   if (isEgg() || ceremony != CER_NONE) return;
   uint32_t d = today();
-  if (d == 0 || d == lastCareDay) return;  // sin reloj, o ya conto hoy
+  // sin reloj, o ya conto hoy. Un dia antes tambien: el reloj iba adelantado, paso la medianoche y
+  // al ponerlo en hora volvio a ser ayer; ese dia ya se conto (sin esto la racha volvia a 1)
+  if (d == 0 || d == lastCareDay || d + 1 == lastCareDay) return;
   if (lastCareDay == 0 || d == lastCareDay + 1) {
     streak++;
   } else {
