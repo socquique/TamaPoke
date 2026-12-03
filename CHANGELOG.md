@@ -15,7 +15,8 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
   shows the bolt in the icon, and the number stays visible so the level is not
   hidden while charging. On AXP2101 boards, battery detection is also enabled
   at start (as in Waveshare's example). Boards with no battery still hide the
-  gauge.
+  gauge. On the clock/settings screen the gauge uses the dark ink at night too,
+  and the screen repaints when the level or the charging state changes.
 
 ## [1.23] - 2026-12-03
 

@@ -86,3 +86,11 @@ struct BatMonitor {
     return now >= BAT_BOOT_GRACE_MS && lowReads >= BAT_CUTOFF_READS && now - lowSince >= BAT_CUTOFF_MS;
   }
 };
+
+// Key for screens that are only repainted when something visible changes (the
+// clock/settings screen): changes with the shown percentage and the charging
+// state, and differs for "no battery" (-1). Pure, tested in test_batcurve.cpp.
+inline uint32_t batGaugeKey(int pct, bool charging) {
+  uint32_t p = pct < 0 ? 0u : (uint32_t)(pct > 100 ? 100 : pct) + 1u;
+  return (p << 1) | (charging ? 1u : 0u);
+}

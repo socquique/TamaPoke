@@ -42,6 +42,7 @@
 #include "pet.h"
 #include "sdmon.h"
 #include "rtcbat.h"
+#include "batcurve.h"
 #include "i18n.h"
 #include "audio.h"
 #include "blit.h"
@@ -1587,6 +1588,7 @@ static uint32_t screenKey() {
     h = mixKey(h, audioVolume());
     h = mixKey(h, userDim);
     h = mixKey(h, gLang);
+    h = mixKey(h, batGaugeKey(batPercent(), batCharging()));  // repaint when the gauge changes
   } else if (cardOpen) {
     for (uint32_t v : { (uint32_t)pet.speciesId, (uint32_t)pet.shiny, (uint32_t)pet.ageMinutes, (uint32_t)pet.streak,
                         (uint32_t)pet.bestStreak, (uint32_t)pet.bond, (uint32_t)pet.medals, (uint32_t)pet.weight,
@@ -2198,7 +2200,7 @@ static void drawLevelBars(int x, int lit) {
 void renderClock() {
   gfx->fillScreen(RGB565_BLACK);
   fillBackdrop(UI_BG_DAY);
-  drawBattery();
+  drawBattery(UI_INK);
   gfx->setTextColor(UI_INK);
   setSize(3);
   setCur(centerX(T(S_SET_TIME), 3), 44);
@@ -2756,13 +2758,16 @@ void galleryTap(int16_t x, int16_t y) {
   galleryPmd.load(dex, pet.isShinyRegistered(dex));
 }
 
-void drawBattery() {
+// `ink` is the colour for a healthy, not-charging battery. The pet screen follows
+// the day/night ink; the clock/settings screen always has the light day backdrop
+// and passes UI_INK, otherwise the gauge is almost invisible there at night.
+void drawBattery(uint16_t ink) {
   int pc = batPercent();
   if (pc < 0) return;  // sin bateria conectada
   int w = 24, h = 11, nub = 3, y = 12;
   bool charging = batCharging();
   uint16_t col = charging ? UI_BAR_OK
-                 : (pc >= 40) ? inkColor()
+                 : (pc >= 40) ? ink
                  : (pc >= 15) ? UI_BAR_WARN
                               : UI_BAR_BAD;
   uint8_t shown = (uint8_t)(pc > 100 ? 100 : pc);
@@ -2791,7 +2796,7 @@ void drawBattery() {
 }
 
 void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
-  drawBattery();
+  drawBattery(inkColor());
   gfx->setTextColor(nameColor);
   setSize(3);
   setCur(centerX(name, 3), 52);
