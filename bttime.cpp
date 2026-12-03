@@ -2,6 +2,7 @@
 #include "rtcbat.h"
 #include "clockzone.h"
 #include "btpolicy.h"
+#include "btheap.h"
 #include "pet.h"
 #include <WiFi.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #include <host/ble_uuid.h>
 #include <os/os_mbuf.h>
 #include <nvs.h>
+#include <esp_heap_caps.h>
 
 extern Pet pet;
 
@@ -28,8 +30,13 @@ static const char *kAdvName = "TamaPoke";
 
 // Custom writable Unix-time service (board is the GATT server). Do not
 // publish official CTS 0x1805 here — that is the *phone's* service.
-static const char *kTimeSvcUuid = "6b1d1e90-4c7a-4f6f-9c3a-2e8b7a11a001";
-static const char *kTimeChrUuid = "6b1d1e90-4c7a-4f6f-9c3a-2e8b7a11a002";
+//   service        6b1d1e90-4c7a-4f6f-9c3a-2e8b7a11a001
+//   characteristic 6b1d1e90-4c7a-4f6f-9c3a-2e8b7a11a002
+// (little-endian byte order, as NimBLE wants it)
+static const ble_uuid128_t kTimeSvcUuid = BLE_UUID128_INIT(
+    0x01, 0xa0, 0x11, 0x7a, 0x8b, 0x2e, 0x3a, 0x9c, 0x6f, 0x4f, 0x7a, 0x4c, 0x90, 0x1e, 0x1d, 0x6b);
+static const ble_uuid128_t kTimeChrUuid = BLE_UUID128_INIT(
+    0x02, 0xa0, 0x11, 0x7a, 0x8b, 0x2e, 0x3a, 0x9c, 0x6f, 0x4f, 0x7a, 0x4c, 0x90, 0x1e, 0x1d, 0x6b);
 
 // ANCS 128-bit UUID, little-endian in the AD payload
 // 7905F431-B5CE-4E99-A40F-4B1E122D00D0
@@ -50,6 +57,7 @@ static volatile uint32_t sReqMs = 0;
 static volatile bool sReqPair = false;
 static volatile bool sReqStop = false;
 static volatile bool sReqClear = false;
+static volatile int sReqHeap = 0;  // BTHEAP: number of phone-less sessions to run
 static volatile bool sBusy = false;
 static volatile bool sPairMode = false;
 static volatile bool sConnected = false;
@@ -62,7 +70,7 @@ static volatile bool sGotTime = false;
 static volatile int sBondCount = -1;
 static char sLast[48] = "none";
 static char sPeer[24] = "-";
-static BLECharacteristic *sTimeChr = nullptr;
+static BtHeapLedger sHeap;
 static BLESecurity *sSec = nullptr;
 
 struct GattWait {
@@ -96,6 +104,17 @@ static int bondCountLive() {
 
 static void refreshBondCount() {
   if (BLEDevice::getInitialized()) sBondCount = bondCountLive();
+}
+
+// Internal heap, the same number HEALTH prints (NimBLE allocates from internal RAM).
+static uint32_t heapFree() { return (uint32_t)heap_caps_get_free_size(MALLOC_CAP_INTERNAL); }
+static uint32_t heapLargest() {
+  return (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+}
+
+static void heapLog(const char *what) {
+  Serial.printf("BLE heap: %s free=%lu largest=%lu min=%lu\n", what, (unsigned long)heapFree(),
+                (unsigned long)heapLargest(), (unsigned long)ESP.getMinFreeHeap());
 }
 
 static bool queueEpoch(uint32_t e, const char *src) {
@@ -316,32 +335,6 @@ static bool connIsSecure(uint16_t conn) {
 
 // --- Server / security callbacks -------------------------------------------
 
-class TimeWriteCb : public BLECharacteristicCallbacks {
-  // Without a connection descriptor the link cannot be checked: refuse.
-  void onWrite(BLECharacteristic *) override {
-    Serial.println("BLE time: write refused (link not verifiable)");
-  }
-  void onWrite(BLECharacteristic *c, ble_gap_conn_desc *desc) override {
-    if (!c) return;
-    // The characteristic also carries WRITE_ENC, so NimBLE already refuses an
-    // unencrypted write; this adds the bonded requirement.
-    if (!linkIsSecure(desc)) {
-      Serial.printf("BLE time: write refused (link %s)\n",
-                    desc && desc->sec_state.encrypted ? "not bonded" : "not encrypted");
-      setLast("refused");
-      return;
-    }
-    uint8_t *data = c->getData();
-    size_t len = c->getLength();
-    uint32_t e = 0;
-    if (!parseWrittenTime(data, len, &e)) {
-      Serial.println("BLE time: write ignored (need 4-byte LE uint32 or ASCII epoch)");
-      return;
-    }
-    queueEpoch(e, "write");
-  }
-};
-
 class SrvCb : public BLEServerCallbacks {
   void onConnect(BLEServer *, ble_gap_conn_desc *desc) override {
     if (!desc) return;
@@ -407,7 +400,6 @@ class SecCb : public BLESecurityCallbacks {
   bool onConfirmPIN(uint32_t) override { return true; }
 };
 
-static TimeWriteCb sWriteCb;
 static SrvCb sSrvCb;
 static SecCb sSecCb;
 
@@ -441,21 +433,78 @@ static void startAdvertising() {
   Serial.printf("BLE time: advertising as %s (%s)\n", kAdvName, sPairMode ? "pair, 120s" : "sync");
 }
 
+// The time service is registered straight with NimBLE from static tables.
+//
+// It used to be built with the Arduino BLEServer::createService() /
+// createCharacteristic(). BLEDevice::deinit() deletes the BLEServer, but nothing
+// in arduino-esp32 3.3.x deletes the BLEService and BLECharacteristic created on
+// it (BLEServer and BLEServiceMap have no destructor that frees them, and
+// ~BLEService is private), nor the NimBLE definition tables BLEService::start()
+// builds with `new`. Every Bluetooth session re-ran setupServer(), so every
+// session leaked all of it. Static tables leave nothing to free.
+static ble_gatt_chr_def sTimeChrDefs[2];
+static ble_gatt_svc_def sTimeSvcDefs[2];
+
+static int timeChrAccess(uint16_t connHandle, uint16_t, struct ble_gatt_access_ctxt *ctxt, void *) {
+  if (!ctxt) return BLE_ATT_ERR_UNLIKELY;
+  if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+    uint32_t now = rtcEpoch();
+    uint8_t b[4] = {(uint8_t)now, (uint8_t)(now >> 8), (uint8_t)(now >> 16), (uint8_t)(now >> 24)};
+    return os_mbuf_append(ctxt->om, b, sizeof(b)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+  }
+  if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
+
+  // The characteristic also carries WRITE_ENC, so NimBLE already refuses an
+  // unencrypted write; this adds the bonded requirement.
+  ble_gap_conn_desc desc;
+  if (ble_gap_conn_find(connHandle, &desc) != 0) {
+    Serial.println("BLE time: write refused (link not verifiable)");
+    setLast("refused");
+    return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+  }
+  if (!linkIsSecure(&desc)) {
+    Serial.printf("BLE time: write refused (link %s)\n",
+                  desc.sec_state.encrypted ? "not bonded" : "not encrypted");
+    setLast("refused");
+    return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+  }
+  uint8_t data[32];
+  uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+  if (len == 0 || len > sizeof(data) || os_mbuf_copydata(ctxt->om, 0, len, data) != 0) {
+    Serial.println("BLE time: write ignored (need 4-byte LE uint32 or ASCII epoch)");
+    return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+  }
+  uint32_t e = 0;
+  if (!parseWrittenTime(data, len, &e)) {
+    Serial.println("BLE time: write ignored (need 4-byte LE uint32 or ASCII epoch)");
+    return BLE_ATT_ERR_VALUE_NOT_ALLOWED;
+  }
+  queueEpoch(e, "write");
+  return 0;
+}
+
 static bool setupServer() {
-  BLEServer *server = BLEDevice::createServer();
+  BLEServer *server = BLEDevice::createServer();  // also resets the GATT table
   if (!server) return false;
   server->setCallbacks(&sSrvCb);
   server->advertiseOnDisconnect(false);
 
-  BLEService *svc = server->createService(BLEUUID(kTimeSvcUuid));
-  sTimeChr = svc->createCharacteristic(
-      BLEUUID(kTimeChrUuid),
-      BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE |
-          BLECharacteristic::PROPERTY_WRITE_NR | BLECharacteristic::PROPERTY_WRITE_ENC);
-  sTimeChr->setCallbacks(&sWriteCb);
-  uint32_t now = rtcEpoch();
-  sTimeChr->setValue(now);
-  svc->start();
+  memset(sTimeChrDefs, 0, sizeof(sTimeChrDefs));
+  memset(sTimeSvcDefs, 0, sizeof(sTimeSvcDefs));
+  sTimeChrDefs[0].uuid = &kTimeChrUuid.u;
+  sTimeChrDefs[0].access_cb = timeChrAccess;
+  sTimeChrDefs[0].flags =
+      BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP | BLE_GATT_CHR_F_WRITE_ENC;
+  sTimeSvcDefs[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
+  sTimeSvcDefs[0].uuid = &kTimeSvcUuid.u;
+  sTimeSvcDefs[0].characteristics = sTimeChrDefs;  // both tables end with a zeroed entry
+
+  int rc = ble_gatts_count_cfg(sTimeSvcDefs);
+  if (rc == 0) rc = ble_gatts_add_svcs(sTimeSvcDefs);
+  if (rc != 0) {
+    Serial.printf("BLE time: GATT service rc=%d\n", rc);
+    return false;
+  }
   return true;
 }
 
@@ -474,6 +523,8 @@ static void applyBondingPolicy(bool pairMode) {
   ble_hs_cfg.sm_bonding = btBondingAllowed(pairMode) ? 1 : 0;
 }
 
+static void teardown();
+
 static bool initStack() {
   if (BLEDevice::getInitialized()) return true;
   wifiOff();
@@ -487,6 +538,7 @@ static bool initStack() {
   if (!setupServer()) {
     Serial.println("BLE time: GATT server failed");
     setLast("init-fail");
+    teardown();  // do not leave the radio and the host task running
     return false;
   }
   refreshBondCount();
@@ -501,7 +553,6 @@ static void teardown() {
     sConn = BLE_HS_CONN_HANDLE_NONE;
     vTaskDelay(pdMS_TO_TICKS(100));
   }
-  sTimeChr = nullptr;
   sConnected = false;
   sEncrypted = false;
   // deinit(false) so BTPAIR/BTSYNC can start the stack again later.
@@ -559,9 +610,54 @@ static void runSession(uint32_t advertiseMs, bool pairMode) {
   teardown();
 }
 
+// Let the idle task free the deleted host task before the heap is read.
+static void heapSettle() { vTaskDelay(pdMS_TO_TICKS(250)); }
+
+// One normal session with heap numbers before and after, so every session on a
+// board shows whether it gave everything back (see BTHEAP in TIMESYNC.md).
+static void runSessionMeasured(uint32_t advertiseMs, bool pairMode) {
+  sHeap.begin(heapFree());
+  heapLog("session start");
+  runSession(advertiseMs, pairMode);
+  heapSettle();
+  sHeap.end(heapFree());
+  Serial.printf("BLE heap: session %lu done before=%lu after=%lu lost=%ld total=%ld largest=%lu min=%lu\n",
+                (unsigned long)sHeap.sessions, (unsigned long)sHeap.lastBefore,
+                (unsigned long)sHeap.lastAfter, (long)sHeap.lastLost, (long)sHeap.totalLost,
+                (unsigned long)heapLargest(), (unsigned long)ESP.getMinFreeHeap());
+}
+
+// BTHEAP: n sessions with no phone (init, advertise 1 s, deinit). Isolates the
+// cost of the init/deinit cycle itself from anything a phone connection adds.
+static void runHeapTest(int n) {
+  Serial.printf("BLE heap test: %d phone-less sessions (init, advertise 1 s, deinit)\n", n);
+  heapLog("test start");
+  BtHeapLedger led;
+  int done = 0;
+  for (int i = 1; i <= n && !sReqStop; i++) {
+    sGotTime = false;
+    sPairMode = false;
+    led.begin(heapFree());
+    if (!initStack()) break;
+    applyBondingPolicy(false);
+    startAdvertising();
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    teardown();
+    heapSettle();
+    led.end(heapFree());
+    done++;
+    Serial.printf("BLE heap test %d/%d: before=%lu after=%lu lost=%ld largest=%lu min=%lu\n", i, n,
+                  (unsigned long)led.lastBefore, (unsigned long)led.lastAfter, (long)led.lastLost,
+                  (unsigned long)heapLargest(), (unsigned long)ESP.getMinFreeHeap());
+  }
+  Serial.printf("BLE heap test result: sessions=%d total_lost=%ld first_session_lost=%ld steady_lost_per_session=%ld\n",
+                done, (long)led.totalLost, (long)((int32_t)led.baseFree - (int32_t)led.afterFirst),
+                (long)led.steadyLost());
+}
+
 static void btTask(void *) {
   for (;;) {
-    if (!sReqMs && !sReqClear && !sReqStop) {
+    if (!sReqMs && !sReqClear && !sReqStop && !sReqHeap) {
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
     if (sReqClear) {
@@ -576,12 +672,19 @@ static void btTask(void *) {
       }
       sBusy = false;
     }
+    int heapN = sReqHeap;
+    if (heapN) {
+      sBusy = true;  // before clearing the request, so btTimeBusy() never reads false in between
+      sReqHeap = 0;
+      runHeapTest(heapN);
+      sBusy = false;
+    }
     uint32_t ms = sReqMs;
     bool pair = sReqPair;
     if (ms) {
       sReqMs = 0;
       sBusy = true;
-      runSession(ms, pair);
+      runSessionMeasured(ms, pair);
       sBusy = false;
     } else if (sReqStop) {
       sReqStop = false;
@@ -609,6 +712,7 @@ void btTimeStart(uint32_t advertiseMs, bool pairMode) {
 void btTimeStop() {
   sReqStop = true;
   sReqMs = 0;
+  sReqHeap = 0;
   if (sTask) xTaskNotifyGive(sTask);
 }
 
@@ -643,7 +747,7 @@ bool btTimeHasBond() {
 
 uint32_t btTimeAppliedCount() { return sAppliedCount; }
 
-bool btTimeBusy() { return sBusy || sReqMs || sReqClear; }
+bool btTimeBusy() { return sBusy || sReqMs || sReqClear || sReqHeap; }
 
 bool btSerialCommand(const String &line) {
   if (line == "BTPAIR") {
@@ -664,6 +768,22 @@ bool btSerialCommand(const String &line) {
     ensureTask();
     if (sTask) xTaskNotifyGive(sTask);
     Serial.println("OK");
+    return true;
+  }
+  if (line.startsWith("BTHEAP")) {
+    int n = btHeapParse(line.c_str());
+    if (n == 0) {
+      Serial.println("ERR usage: BTHEAP [1-20]");
+    } else if (btTimeBusy()) {
+      Serial.println("ERR Bluetooth busy, try again in a moment");
+    } else {
+      sReqHeap = n;
+      sReqStop = false;
+      wifiOff();
+      ensureTask();
+      if (sTask) xTaskNotifyGive(sTask);
+      Serial.println("OK");
+    }
     return true;
   }
   if (line == "BT?") {
