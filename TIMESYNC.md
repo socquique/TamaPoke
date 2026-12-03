@@ -40,13 +40,19 @@ keeps running and the result is printed on serial. While it runs, `BTPAIR`,
 
 ```
 BTPAIR    # 120 s pairing window (Just Works, no PIN); existing bonds kept
+          # (1.75C: a long press of BOOT does the same)
 BTSYNC    # 45 s sync window for an already-paired phone
 BT?       # state, bond count, last result
 BTCLR     # forget all bonds (also forget TamaPoke on the phone)
 ```
 
-Pair once: send `BTPAIR`, then on the phone open **Settings > Bluetooth**, tap
-**TamaPoke** and confirm **Pair**. The board is a peripheral that solicits the
+Pair once: send `BTPAIR` (or, on the Waveshare 1.75C, long-press the BOOT
+button — the same 120 s window, existing bonds kept; the screen shows
+`Pairing: phone Bluetooth`). Then on the phone open **Settings > Bluetooth**,
+tap **TamaPoke** and confirm **Pair**. If a Wi-Fi NTP attempt is already
+running, the long press is refused and the screen shows a short busy notice
+instead (Wi-Fi and BLE never run at the same time). A double press of BOOT
+has no action in this build. The board is a peripheral that solicits the
 Current Time Service (0x1805) and ANCS, so iOS lists it. After bonding it reads
 Current Time (0x2A2B) and Local Time Information (0x2A0F) from the phone and
 converts them to UTC using the phone's own offset. If the phone doesn't offer
@@ -128,5 +134,5 @@ libc self-test of it (local time round trip, local midnight, clock editor).
 | `clockzone.cpp` / `.h` | Timezone setting, civil-time helpers, self-test, `TZ*` commands |
 | `rtcbat.cpp` / `.h` | TZ-independent PCF read, compile-date window |
 | `pet.cpp` / `.h` | Local day boundary, re-sync anchor |
-| `TamaPoke.ino` | Background boot sync, `WIFISYNC` flow, local scene hour and clock editor, `TIME` |
+| `TamaPoke.ino` | Background boot sync, `WIFISYNC` flow, 1.75C BOOT long-press pairing, local scene hour and clock editor, `TIME` |
 | `test/test_clockzone.cpp` | Host tests for all of the above that don't need a radio |

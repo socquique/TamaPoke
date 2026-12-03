@@ -18,7 +18,10 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
   clock works exactly as before. Re-syncing the time doesn't count the same
   minutes of ageing twice. Boot never waits for Wi-Fi (NTP runs in the
   background), times from a phone need an encrypted, bonded link, and dates
-  more than five years after the build date are refused. See `TIMESYNC.md`.
+  more than five years after the build date are refused. On the 1.75C, a long
+  press of BOOT opens the same Bluetooth pairing window as `BTPAIR` (existing
+  bonds kept); a short busy notice is shown if Wi-Fi NTP is already running.
+  See `TIMESYNC.md`.
 
 ## [1.23] - 2026-12-03
 

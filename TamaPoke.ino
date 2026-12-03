@@ -365,11 +365,13 @@ void flushUI() {
 inline void flushUI() { gfx->flush(); }
 #endif
 
+void startTimePairing();  // 1.75C BOOT long press uses this; defined with the time-sync helpers
+
 #if BOARD_AMOLED_175C
-// BOOT double / long press. Free in the board port; a build with time sync
-// hooks these up to resync and Bluetooth pairing.
+// BOOT double / long press. Double is still free (a resync hook can go here later).
+// Long press is the physical equivalent of serial BTPAIR.
 void bootDoublePress() { Serial.println("BOOT double: no action in this build"); }
-void bootLongPress() { Serial.println("BOOT long: no action in this build"); }
+void bootLongPress() { startTimePairing(); }
 #endif
 
 void pollBootButton() {
@@ -463,12 +465,14 @@ static bool syncBleFallback = true;
 static bool pairingFeedback = false;
 static uint32_t pairingBleCount = 0;
 
-// Progress of a manual sync (WIFISYNC / BTPAIR): a short status plus detail.
-// Serial only here; a board with an on-screen overlay can also show `status`
+// Progress of a manual sync (WIFISYNC / BTPAIR / 1.75C BOOT long press): a
+// short status plus detail. On the 1.75C the status is also shown as a toast
 // for `ms` milliseconds.
 void timeSyncNotice(const char *status, const char *detail, uint32_t ms) {
-  (void)ms;
   Serial.printf("Time sync: %s (%s)\n", status, detail);
+#if BOARD_AMOLED_175C
+  showControlToast(status, ms);  // "Pairing: phone Bluetooth", busy, Time OK, ...
+#endif
 }
 
 void requestTimeResync() {
