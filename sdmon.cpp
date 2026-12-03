@@ -326,6 +326,8 @@ bool sdSerialCommand(const String &line) {
     }
     f.close();
     Serial.setTimeout(1000);
+    // a medias no sirve: el sprite cortado se quedaba en la tarjeta hasta reintentarlo
+    if (remaining != 0) SpriteFS.remove(path);
     sdDirty = (remaining == 0);
     Serial.println(remaining == 0 ? "DONE" : "ERR");
     return true;
