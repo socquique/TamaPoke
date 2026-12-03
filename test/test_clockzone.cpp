@@ -100,3 +100,42 @@ TEST(ClockZone, TimezoneChangeDoesNotChangeEpochOrAge) {
   CHECK_EQ(p.lastSeenEpoch, e);
   unsetZone();
 }
+
+// ---------- review follow-ups ----------
+TEST(ClockZone, TimeWindowRejectsPastAndFarFuture) {
+  const uint32_t floor = clockCivilEpoch(2026, 11, 10, 0, 0, 0);
+  CHECK(clockEpochInWindow(floor, floor));
+  CHECK(clockEpochInWindow(floor + 86400, floor));
+  CHECK(clockEpochInWindow(floor + kClockMaxAheadSec, floor));
+  CHECK(!clockEpochInWindow(floor - 1, floor));
+  CHECK(!clockEpochInWindow(floor + kClockMaxAheadSec + 1, floor));
+  CHECK(!clockEpochInWindow(0xFFFFFFFFu, floor));  // year 2106: would age the pet at the catch-up cap
+  CHECK(!clockEpochInWindow(0, floor));
+}
+TEST(ClockZone, ClockEditWithoutAnyTimeStillSetsTheHour) {
+  unsetZone();
+  // A board with no RTC and nothing saved yet has no base time: OK must still work,
+  // exactly as on main (day 0 + the picked time).
+  CHECK_EQ(clockEditEpoch(0, 14, 30), 14u * 3600u + 30u * 60u);
+  int h = 0, m = 0;
+  clockEditFields(0, h, m);
+  CHECK_EQ(h, 0); CHECK_EQ(m, 0);
+  clockEditFields(14u * 3600u + 30u * 60u, h, m);
+  CHECK_EQ(h, 14); CHECK_EQ(m, 30);
+}
+TEST(ClockZone, ClockEditKeepsTheLocalDay) {
+  unsetZone();
+  const uint32_t base = clockCivilEpoch(2026, 11, 10, 12, 36, 7);
+  // No zone: identical to the old arithmetic.
+  CHECK_EQ(clockEditEpoch(base, 8, 5), (base / 86400) * 86400 + 8 * 3600 + 5 * 60);
+  // With JST the picked hour is local, and the result is UTC.
+  CHECK(clockZoneSet("JST-9"));
+  const uint32_t picked = clockEditEpoch(base, 8, 5);  // base is 21:36 JST on 2026-11-10
+  struct tm t = {};
+  CHECK(clockLocalTime(picked, t));
+  CHECK_EQ(t.tm_mday, 10); CHECK_EQ(t.tm_hour, 8); CHECK_EQ(t.tm_min, 5);
+  int h = 0, m = 0;
+  clockEditFields(base, h, m);
+  CHECK_EQ(h, 21); CHECK_EQ(m, 36);
+  unsetZone();
+}

@@ -16,7 +16,9 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
   timezone (`TZ JST-9`, `TZCLR`) that the scene, the clock screen and the pet's
   day follow. All opt-in: with none of it set up, no radio is turned on and the
   clock works exactly as before. Re-syncing the time doesn't count the same
-  minutes of ageing twice. See `TIMESYNC.md`.
+  minutes of ageing twice. Boot never waits for Wi-Fi (NTP runs in the
+  background), times from a phone need an encrypted, bonded link, and dates
+  more than five years after the build date are refused. See `TIMESYNC.md`.
 
 ## [1.23] - 2026-12-03
 

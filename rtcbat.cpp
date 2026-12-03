@@ -46,7 +46,7 @@ uint32_t rtcCompileFloorEpoch() {
 }
 
 bool rtcEpochIsPlausible(uint32_t e) {
-  return e >= rtcCompileFloorEpoch();
+  return clockEpochInWindow(e, rtcCompileFloorEpoch());
 }
 
 #if HAS_RTC

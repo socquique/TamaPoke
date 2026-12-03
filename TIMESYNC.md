@@ -20,16 +20,21 @@ WIFICLR         # forget them
 ```
 
 They live only in the board's NVS (namespace `nettime`), never in source or in
-the firmware image. If they're set, boot connects (8 s limit), asks SNTP
-(`time.google.com`, then `pool.ntp.org`, then a fixed fallback IP; 10 s limit),
-writes the result with `rtcSetEpoch()` and turns Wi-Fi off. A result only
-counts if it is at or after the firmware's compile date, so the 2026-01-01
-seed can't pass for a real time. Then `pet.syncClock()` applies the minutes
-the board was off, with the existing two-week cap. Without details, or if it
-fails, boot is the same as today.
+the firmware image. If they're set, boot does **not** wait for the network: the
+pet starts from the stored clock and a background task connects (8 s limit),
+asks SNTP (`time.google.com`, then `pool.ntp.org`, then a fixed fallback IP;
+10 s limit) and turns Wi-Fi off. The task only reports the time; the main loop
+applies it with `rtcSetEpoch()` (the RTC shares the I2C bus with touch and the
+PMU) and `pet.syncClock()`, which counts only the real gap since the running
+anchor, with the existing two-week cap, so the same minutes are never aged
+twice. A result only counts if it is inside the plausible window: at or after
+the firmware's compile date (so the 2026-01-01 seed can't pass for a real time)
+and no more than five years after it. Without details, or if it fails, nothing
+else changes.
 
-`WIFISYNC` queues the same flow from the loop. It blocks the UI for at most the
-limits above (plus DNS); the result is printed on serial.
+`WIFISYNC` runs the same background attempt (then BLE if Wi-Fi fails); the UI
+keeps running and the result is printed on serial. While it runs, `BTPAIR`,
+`BTSYNC` and `BTCLR` answer `ERR`: Wi-Fi and BLE never run at the same time.
 
 ## Bluetooth LE time from a phone
 
@@ -46,7 +51,10 @@ Current Time Service (0x1805) and ANCS, so iOS lists it. After bonding it reads
 Current Time (0x2A2B) and Local Time Information (0x2A0F) from the phone and
 converts them to UTC using the phone's own offset. If the phone doesn't offer
 CTS, an app such as nRF Connect or LightBlue can write the Unix UTC epoch
-(ASCII or 4-byte little-endian) to:
+(ASCII or 4-byte little-endian) to the characteristic below. Writes are only
+accepted on an **encrypted and bonded** link (the characteristic requires
+encryption, and the firmware also checks the bond); an unpaired device's write
+is refused, as is a Current Time reply on an unbonded link:
 
 - service `6b1d1e90-4c7a-4f6f-9c3a-2e8b7a11a001`
 - characteristic `6b1d1e90-4c7a-4f6f-9c3a-2e8b7a11a002`
@@ -57,8 +65,10 @@ shut down after success or timeout. Bonds stay in NVS. **Boot only advertises
 wasn't used or failed. A board that was never paired never turns BLE on. While
 a sync is running the CPU doesn't light-sleep.
 
-The same compile-date floor applies, and a phone time without a valid timezone
-is rejected rather than guessed.
+The same plausible window applies (compile date up to +5 years), so a far-future
+date can't age the pet, and a phone time without a valid timezone is rejected
+rather than guessed. Note that "bonded" means paired once during a pairing
+window: Just Works has no PIN, so anyone nearby could pair while `BTPAIR` is open.
 
 ## Timezone
 
@@ -116,7 +126,7 @@ libc self-test of it (local time round trip, local midnight, clock editor).
 | `nettime.cpp` / `.h` | Wi-Fi NTP and the `WIFI*` commands |
 | `bttime.cpp` / `.h` | BLE time (CTS client + writable epoch) and the `BT*` commands |
 | `clockzone.cpp` / `.h` | Timezone setting, civil-time helpers, self-test, `TZ*` commands |
-| `rtcbat.cpp` / `.h` | TZ-independent PCF read, compile-date floor |
+| `rtcbat.cpp` / `.h` | TZ-independent PCF read, compile-date window |
 | `pet.cpp` / `.h` | Local day boundary, re-sync anchor |
-| `TamaPoke.ino` | Boot sync, `WIFISYNC` flow, local scene hour and clock editor, `TIME` |
+| `TamaPoke.ino` | Background boot sync, `WIFISYNC` flow, local scene hour and clock editor, `TIME` |
 | `test/test_clockzone.cpp` | Host tests for all of the above that don't need a radio |

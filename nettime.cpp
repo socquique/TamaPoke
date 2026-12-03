@@ -21,7 +21,8 @@ static const char *kNtpName = "time.google.com";
 static const char *kNtpName2 = "pool.ntp.org";
 static const IPAddress kNtpFallback(216, 239, 35, 0);  // time.google.com
 
-static String lastResult = "none";
+// Written by whichever task ran the attempt; a plain pointer to a literal.
+static const char *volatile lastResult = "none";
 
 static Preferences prefs;
 
@@ -127,20 +128,10 @@ static void startSntpWithIp(const IPAddress &ip) {
   esp_sntp_init();
 }
 
-bool netTimeSync() {
-  if (!openPrefs(true)) {
-    ntpFail("NVS");
-    return false;
-  }
-  String ssid = prefs.getString("ssid", "");
-  String pass = prefs.getString("pass", "");
-  prefs.end();
-  if (ssid.length() == 0) {
-    lastResult = "noconfig";
-    Serial.println("NTP skip (no Wi-Fi creds)");
-    return false;
-  }
-
+// One attempt: connect, resolve, SNTP. Touches neither NVS nor the RTC/I2C bus,
+// so it can run on its own task. The radio is off again when it returns.
+// On success *epochOut is a plausible UTC epoch.
+static bool ntpFetch(const String &ssid, const String &pass, uint32_t *epochOut) {
   Serial.printf("Wi-Fi connecting to %s ...\n", ssid.c_str());
   Serial.flush();
   WiFi.persistent(false);
@@ -193,26 +184,108 @@ bool netTimeSync() {
   }
 
   uint32_t epoch = sNtpEpoch;
-  if (epoch < floor) {
-    ntpFail("time below compile floor");
-    wifiOff();
-    return false;
-  }
-
-  rtcSetEpoch(epoch);
   sntpStop();  // freeze the clock; do not let a later SNTP tick overwrite it
   wifiOff();
+  if (!rtcEpochIsPlausible(epoch)) {
+    ntpFail("time outside the plausible window");
+    return false;
+  }
+  *epochOut = epoch;
+  return true;
+}
 
-  // Re-read after teardown: must still be the NTP value, not the seed.
+static bool readCreds(String &ssid, String &pass) {
+  if (!openPrefs(true)) {
+    ntpFail("NVS");
+    return false;
+  }
+  ssid = prefs.getString("ssid", "");
+  pass = prefs.getString("pass", "");
+  prefs.end();
+  if (ssid.length() == 0) {
+    lastResult = "noconfig";
+    Serial.println("NTP skip (no Wi-Fi creds)");
+    return false;
+  }
+  return true;
+}
+
+// Blocking variant: only for callers that already accept waiting.
+bool netTimeSync() {
+  String ssid, pass;
+  uint32_t epoch = 0;
+  if (!readCreds(ssid, pass) || !ntpFetch(ssid, pass, &epoch)) return false;
+
+  rtcSetEpoch(epoch);
+  // Re-read: must still be the NTP value, not the seed.
   uint32_t now = rtcEpoch();
-  if (now < floor) {
+  if (now < rtcCompileFloorEpoch()) {
     ntpFail("clock lost after radio off");
     return false;
   }
-
   lastResult = "ok";
   Serial.printf("NTP ok epoch=%lu\n", (unsigned long)now);
   return true;
+}
+
+// --- Background variant ------------------------------------------------------
+// The attempt runs on its own task and only reports an epoch. The caller (the
+// loop task) applies it with rtcSetEpoch()/Pet::syncClock(), because the RTC
+// shares the I2C bus with touch and the PMU. Credentials are read here, on the
+// caller's task, so the worker never touches the shared Preferences object.
+
+struct NetTimeJob {
+  String ssid;
+  String pass;
+};
+
+static volatile NetTimeAsync sAsync = NT_IDLE;
+static volatile uint32_t sAsyncEpoch = 0;
+
+static void netTimeTask(void *arg) {
+  NetTimeJob *job = (NetTimeJob *)arg;
+  uint32_t epoch = 0;
+  bool ok = ntpFetch(job->ssid, job->pass, &epoch);
+  delete job;
+  sAsyncEpoch = ok ? epoch : 0;
+  sAsync = ok ? NT_OK : NT_FAIL;  // last: this is what the caller polls
+  vTaskDelete(nullptr);
+}
+
+bool netTimeStartAsync() {
+  if (sAsync == NT_RUNNING) return false;  // a finished, untaken result is simply replaced
+  NetTimeJob *job = new NetTimeJob();
+  if (!job) return false;
+  if (!readCreds(job->ssid, job->pass)) {
+    delete job;
+    return false;
+  }
+  rtcCompileFloorEpoch();  // prime its cache before a second task can call it
+  sAsyncEpoch = 0;
+  sAsync = NT_RUNNING;
+  if (xTaskCreatePinnedToCore(netTimeTask, "nettime", 6144, job, 1, nullptr, 0) != pdPASS) {
+    delete job;
+    sAsync = NT_IDLE;
+    ntpFail("task");
+    return false;
+  }
+  return true;
+}
+
+bool netTimeBusy() { return sAsync == NT_RUNNING; }
+
+NetTimeAsync netTimeAsyncTake(uint32_t *epoch) {
+  NetTimeAsync r = sAsync;
+  if (r == NT_OK || r == NT_FAIL) {
+    if (epoch) *epoch = sAsyncEpoch;
+    sAsync = NT_IDLE;
+    if (r == NT_OK) {
+      lastResult = "ok";
+      Serial.printf("NTP ok epoch=%lu\n", (unsigned long)sAsyncEpoch);
+    }
+    return r;
+  }
+  return r;
 }
 
 bool netSerialCommand(const String &line) {
@@ -262,7 +335,7 @@ bool netSerialCommand(const String &line) {
     Serial.printf("ssid=%s configured=%d last=%s rtc=%lu wifi=%s\n",
                   ssid.length() ? ssid.c_str() : "(none)",
                   ssid.length() > 0 ? 1 : 0,
-                  lastResult.c_str(),
+                  lastResult,
                   (unsigned long)rtcEpoch(),
                   WiFi.getMode() == WIFI_OFF ? "off" : "on");
     Serial.println("DONE");

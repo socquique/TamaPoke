@@ -99,7 +99,7 @@ static void refreshBondCount() {
 
 static bool queueEpoch(uint32_t e, const char *src) {
   if (!rtcEpochIsPlausible(e)) {
-    Serial.printf("BLE time: rejected epoch=%lu from %s (below compile floor %lu)\n",
+    Serial.printf("BLE time: rejected epoch=%lu from %s (outside build date %lu .. +5 years)\n",
                   (unsigned long)e, src, (unsigned long)rtcCompileFloorEpoch());
     setLast("rejected");
     return false;
@@ -301,12 +301,35 @@ static bool tryReadCts(uint16_t conn) {
   return queueEpoch(utc, "CTS");
 }
 
+// A time is only taken from a link that is encrypted AND bonded. The phone's
+// CTS reply and writes to the custom characteristic both go through this.
+static bool linkIsSecure(const ble_gap_conn_desc *d) {
+  return d && d->sec_state.encrypted && d->sec_state.bonded;
+}
+
+static bool connIsSecure(uint16_t conn) {
+  ble_gap_conn_desc d;
+  if (conn == BLE_HS_CONN_HANDLE_NONE || ble_gap_conn_find(conn, &d) != 0) return false;
+  return linkIsSecure(&d);
+}
+
 // --- Server / security callbacks -------------------------------------------
 
 class TimeWriteCb : public BLECharacteristicCallbacks {
-  void onWrite(BLECharacteristic *c) override { onWrite(c, (ble_gap_conn_desc *)nullptr); }
-  void onWrite(BLECharacteristic *c, ble_gap_conn_desc *) override {
+  // Without a connection descriptor the link cannot be checked: refuse.
+  void onWrite(BLECharacteristic *) override {
+    Serial.println("BLE time: write refused (link not verifiable)");
+  }
+  void onWrite(BLECharacteristic *c, ble_gap_conn_desc *desc) override {
     if (!c) return;
+    // The characteristic also carries WRITE_ENC, so NimBLE already refuses an
+    // unencrypted write; this adds the bonded requirement.
+    if (!linkIsSecure(desc)) {
+      Serial.printf("BLE time: write refused (link %s)\n",
+                    desc && desc->sec_state.encrypted ? "not bonded" : "not encrypted");
+      setLast("refused");
+      return;
+    }
     uint8_t *data = c->getData();
     size_t len = c->getLength();
     uint32_t e = 0;
@@ -416,7 +439,7 @@ static bool setupServer() {
   sTimeChr = svc->createCharacteristic(
       BLEUUID(kTimeChrUuid),
       BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_WRITE |
-          BLECharacteristic::PROPERTY_WRITE_NR);
+          BLECharacteristic::PROPERTY_WRITE_NR | BLECharacteristic::PROPERTY_WRITE_ENC);
   sTimeChr->setCallbacks(&sWriteCb);
   uint32_t now = rtcEpoch();
   sTimeChr->setValue(now);
@@ -486,12 +509,12 @@ static void runSession(uint32_t advertiseMs, bool pairMode) {
   bool ctsOk = false;
 
   while ((int32_t)(millis() - deadline) < 0 && !sGotTime && !sReqStop && !sReqClear) {
-    if (sEncrypted && !ctsOk) {
+    if (sEncrypted && !ctsOk) {  // the CTS read below also waits for the bond
       uint32_t now = millis();
       if (lastCtsTry == 0 || now - lastCtsTry > 1500) {
         lastCtsTry = now;
         uint16_t conn = sConn;
-        if (conn != BLE_HS_CONN_HANDLE_NONE) {
+        if (connIsSecure(conn)) {
           Serial.println("BLE time: reading phone CTS...");
           if (tryReadCts(conn)) ctsOk = true;
         }
@@ -578,7 +601,6 @@ void btTimePoll() {
   rtcSetEpoch(e);
   pet.syncClock(e);
   ++sAppliedCount;
-  if (sTimeChr) sTimeChr->setValue(e);
   Serial.printf("BLE time applied epoch=%lu rtc=%lu\n", (unsigned long)e, (unsigned long)rtcEpoch());
 }
 

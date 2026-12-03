@@ -61,5 +61,32 @@ constexpr uint32_t clockOfflineMinutes(uint32_t anchor, uint32_t now, uint32_t l
   return anchor && now > expected ? (uint32_t)((now - expected) / 60) : 0;
 }
 
+// A network or phone time is only believed inside a window: from the firmware's
+// build date up to kClockMaxAheadSec after it. A date far in the future would
+// otherwise age the pet by the maximum catch-up in one go.
+constexpr uint32_t kClockMaxAheadSec = 5u * 365u * 86400u;
+constexpr bool clockEpochInWindow(uint32_t e, uint32_t floor) {
+  return e >= floor && e - floor <= kClockMaxAheadSec;
+}
+
+// Clock screen: fields <-> epoch. `base` is the current epoch, or 0 when none is
+// known yet (boards without an RTC before their first sync). With no usable date
+// this falls back to plain UTC arithmetic, which is what the clock screen did
+// before timezones existed, so OK always sets the hour and can always close.
+inline void clockEditFields(uint32_t e, int &hour, int &min) {
+  struct tm local = {};
+  if (clockLocalTime(e, local)) { hour = local.tm_hour; min = local.tm_min; }
+  else { hour = (int)((e / 3600) % 24); min = (int)((e / 60) % 60); }
+}
+inline uint32_t clockEditEpoch(uint32_t base, int hour, int min) {
+  struct tm local = {};
+  if (clockLocalTime(base, local)) {
+    local.tm_hour = hour; local.tm_min = min; local.tm_sec = 0; local.tm_isdst = -1;
+    time_t converted = mktime(&local);
+    if (converted > 0 && (uint64_t)converted <= 0xFFFFFFFFULL) return (uint32_t)converted;
+  }
+  return (base / 86400) * 86400 + (uint32_t)hour * 3600 + (uint32_t)min * 60;
+}
+
 // Runtime check of libc's TZ/localtime/mktime in the actual ESP32 build.
 bool clockZoneSelfTest();

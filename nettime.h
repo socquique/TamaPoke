@@ -16,6 +16,16 @@ String netTimeSsid();  // empty if unset; never returns the password
 // obtained. Logs the result on Serial.
 bool netTimeSync();
 
+// Same attempt on a background task, so a slow or missing network never holds up
+// the UI. Nothing is applied here: poll netTimeAsyncTake() from the loop task and
+// apply the epoch with rtcSetEpoch()/Pet::syncClock() there.
+enum NetTimeAsync { NT_IDLE, NT_RUNNING, NT_OK, NT_FAIL };
+bool netTimeStartAsync();  // false: no credentials, already running, or no task
+bool netTimeBusy();        // an attempt is in flight (keep BLE and light sleep off)
+// NT_RUNNING / NT_IDLE while waiting. NT_OK (*epoch is set) or NT_FAIL is
+// returned once, then the state goes back to NT_IDLE.
+NetTimeAsync netTimeAsyncTake(uint32_t *epoch);
+
 // Queue the sketch's manual Wi-Fi -> BLE flow (returns to UI before starting).
 void requestTimeResync();
 
