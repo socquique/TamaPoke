@@ -8,6 +8,27 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
 
 ## [Unreleased]
 
+### Fixed
+
+- **Each Bluetooth session left some free heap unreturned until the next reboot**
+  (about 2 KB, reported on the 1.24 merge of #36). One cause found: the time
+  service was created with the Arduino `BLEServer::createService()` and
+  `createCharacteristic()`, and arduino-esp32 never frees the service and
+  characteristic objects (or the NimBLE tables built for them) when
+  `BLEDevice::deinit()` runs, so every session leaked them (about 1 KB, measured on a 1.75C). The
+  service is now registered with NimBLE from static tables, so there is nothing
+  to free. `BTHEAP` shows what is left, if anything. A write to the time
+  characteristic from an unbonded link or with a malformed value now gets an ATT
+  error instead of a silent "ok".
+- A failed Bluetooth server setup no longer leaves the radio and the host task
+  running.
+
+### Added
+
+- `BTHEAP [n]` (serial) runs n phone-less Bluetooth sessions and prints the heap
+  before and after each one; every normal session also prints
+  `BLE heap: session N done ... lost=...`. See `TIMESYNC.md`.
+
 ## [1.24] - 2026-12-03
 
 ### Added
