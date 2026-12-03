@@ -18,6 +18,12 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
   gauge. On the clock/settings screen the gauge uses the dark ink at night too,
   and the screen repaints when the level or the charging state changes.
 
+### Fixed
+
+- **Formatting a microSD from the web installer took minutes and timed out**
+  (1.23). It used 512-byte clusters; with 32 KB ones a 16 GB card takes about
+  7 seconds.
+
 ## [1.23] - 2026-12-03
 
 ### Changed
