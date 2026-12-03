@@ -1,6 +1,7 @@
 #include "bttime.h"
 #include "rtcbat.h"
 #include "clockzone.h"
+#include "btpolicy.h"
 #include "pet.h"
 #include <WiFi.h>
 #include <string.h>
@@ -304,7 +305,7 @@ static bool tryReadCts(uint16_t conn) {
 // A time is only taken from a link that is encrypted AND bonded. The phone's
 // CTS reply and writes to the custom characteristic both go through this.
 static bool linkIsSecure(const ble_gap_conn_desc *d) {
-  return d && d->sec_state.encrypted && d->sec_state.bonded;
+  return d && btLinkMayCarryTime(d->sec_state.encrypted, d->sec_state.bonded);
 }
 
 static bool connIsSecure(uint16_t conn) {
@@ -357,7 +358,8 @@ class SrvCb : public BLEServerCallbacks {
       if (!BLESecurity::startSecurity(desc->conn_handle, &rc)) {
         Serial.printf("BLE time: startSecurity rc=%d (will retry)\n", rc);
       } else {
-        Serial.println("BLE time: Just Works pairing — confirm Pair on the iPhone if asked. No passkey.");
+        Serial.println(sPairMode ? "BLE time: Just Works pairing — confirm Pair on the iPhone if asked. No passkey."
+                                 : "BLE time: sync window: only an already-bonded phone is served");
       }
     }
   }
@@ -384,6 +386,16 @@ class SecCb : public BLESecurityCallbacks {
     if (!desc) return;
     bool ok = desc->sec_state.encrypted;
     sEncrypted = ok;
+    // Outside the BTPAIR window a phone that is not already bonded must not pair:
+    // sm_bonding is off (see applyBondingPolicy) so it ends up encrypted but not
+    // bonded, and the link is dropped here.
+    if (btDropAfterAuth(sPairMode, ok, desc->sec_state.bonded)) {
+      Serial.println("BLE time: new pairing refused outside the BTPAIR window; dropping link");
+      setLast("refused");
+      sEncrypted = false;
+      ble_gap_terminate(desc->conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+      return;
+    }
     if (ok) {
       sConn = desc->conn_handle;
       refreshBondCount();
@@ -456,6 +468,12 @@ static void setupSecurity() {
   BLEDevice::setSecurityCallbacks(&sSecCb);
 }
 
+// New bonds only while the owner opened a pairing window; every other window
+// serves already-bonded phones only. Set per session, before advertising.
+static void applyBondingPolicy(bool pairMode) {
+  ble_hs_cfg.sm_bonding = btBondingAllowed(pairMode) ? 1 : 0;
+}
+
 static bool initStack() {
   if (BLEDevice::getInitialized()) return true;
   wifiOff();
@@ -498,6 +516,7 @@ static void runSession(uint32_t advertiseMs, bool pairMode) {
   setLast("adv");
 
   if (!initStack()) return;
+  applyBondingPolicy(pairMode);
   startAdvertising();
   if (pairMode) {
     Serial.println("BLE time: first pairing window. On iPhone: Settings > Bluetooth, tap TamaPoke, then Pair.");

@@ -41,7 +41,7 @@ keeps running and the result is printed on serial. While it runs, `BTPAIR`,
 ```
 BTPAIR    # 120 s pairing window (Just Works, no PIN); existing bonds kept
           # (1.75C: a long press of BOOT does the same)
-BTSYNC    # 45 s sync window for an already-paired phone
+BTSYNC    # 45 s sync window; only an already-paired phone is served
 BT?       # state, bond count, last result
 BTCLR     # forget all bonds (also forget TamaPoke on the phone)
 ```
@@ -73,8 +73,18 @@ a sync is running the CPU doesn't light-sleep.
 
 The same plausible window applies (compile date up to +5 years), so a far-future
 date can't age the pet, and a phone time without a valid timezone is rejected
-rather than guessed. Note that "bonded" means paired once during a pairing
-window: Just Works has no PIN, so anyone nearby could pair while `BTPAIR` is open.
+rather than guessed.
+
+**Who can pair.** Just Works has no PIN, so new bonds are only possible while
+you have asked for it: the `BTPAIR` window (serial, or a long press of BOOT on
+the 1.75C). Every other window (the boot window, `BTSYNC`, the `WIFISYNC`
+fallback) serves already-bonded phones only: the board doesn't offer to bond
+there, and a phone that pairs anyway ends up encrypted but not bonded, so its
+link is dropped (`BLE time: new pairing refused outside the BTPAIR window`).
+A phone that lost its bond has to be paired again with `BTPAIR`. While the
+`BTPAIR` window is open, anyone nearby could still pair; that is by design, so
+only open it when you are about to pair. A BOOT long press during a running sync
+window simply restarts BLE in pairing mode.
 
 ## Timezone
 
@@ -131,6 +141,7 @@ libc self-test of it (local time round trip, local midnight, clock editor).
 |---|---|
 | `nettime.cpp` / `.h` | Wi-Fi NTP and the `WIFI*` commands |
 | `bttime.cpp` / `.h` | BLE time (CTS client + writable epoch) and the `BT*` commands |
+| `btpolicy.h` | Who may pair and set the time over BLE (pure rules, host-tested) |
 | `clockzone.cpp` / `.h` | Timezone setting, civil-time helpers, self-test, `TZ*` commands |
 | `rtcbat.cpp` / `.h` | TZ-independent PCF read, compile-date window |
 | `pet.cpp` / `.h` | Local day boundary, re-sync anchor |

@@ -21,6 +21,8 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
   more than five years after the build date are refused. On the 1.75C, a long
   press of BOOT opens the same Bluetooth pairing window as `BTPAIR` (existing
   bonds kept); a short busy notice is shown if Wi-Fi NTP is already running.
+  New phones can only pair while that window is open; the boot window, `BTSYNC`
+  and the `WIFISYNC` fallback only serve phones that are already bonded.
   See `TIMESYNC.md`.
 
 ## [1.23] - 2026-12-03
