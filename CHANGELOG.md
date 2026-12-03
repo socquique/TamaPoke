@@ -8,6 +8,8 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
 
 ## [Unreleased]
 
+## [1.24] - 2026-12-03
+
 ### Added
 
 - **Battery percentage as a number** next to the existing gauge at the top of
