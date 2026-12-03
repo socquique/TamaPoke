@@ -17,6 +17,20 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
   at start (as in Waveshare's example). Boards with no battery still hide the
   gauge. On the clock/settings screen the gauge uses the dark ink at night too,
   and the screen repaints when the level or the charging state changes.
+- **Optional network time and timezone.** Over the serial console you can
+  store Wi-Fi details for NTP at boot (`WIFISSID`/`WIFIPASS`/`WIFISYNC`), pair a
+  phone over Bluetooth to read its time (`BTPAIR`/`BTSYNC`), and set a POSIX
+  timezone (`TZ JST-9`, `TZCLR`) that the scene, the clock screen and the pet's
+  day follow. All opt-in: with none of it set up, no radio is turned on and the
+  clock works exactly as before. Re-syncing the time doesn't count the same
+  minutes of ageing twice. Boot never waits for Wi-Fi (NTP runs in the
+  background), times from a phone need an encrypted, bonded link, and dates
+  more than five years after the build date are refused. On the 1.75C, a long
+  press of BOOT opens the same Bluetooth pairing window as `BTPAIR` (existing
+  bonds kept); a short busy notice is shown if Wi-Fi NTP is already running.
+  New phones can only pair while that window is open; the boot window, `BTSYNC`
+  and the `WIFISYNC` fallback only serve phones that are already bonded.
+  See `TIMESYNC.md`.
 
 ### Fixed
 

@@ -43,6 +43,9 @@
 #include "sdmon.h"
 #include "rtcbat.h"
 #include "batcurve.h"
+#include "nettime.h"
+#include "bttime.h"
+#include "clockzone.h"
 #include "i18n.h"
 #include "audio.h"
 #include "blit.h"
@@ -363,11 +366,13 @@ void flushUI() {
 inline void flushUI() { gfx->flush(); }
 #endif
 
+void startTimePairing();  // 1.75C BOOT long press uses this; defined with the time-sync helpers
+
 #if BOARD_AMOLED_175C
-// BOOT double / long press. Free in the board port; a build with time sync
-// hooks these up to resync and Bluetooth pairing.
+// BOOT double / long press. Double is still free (a resync hook can go here later).
+// Long press is the physical equivalent of serial BTPAIR.
 void bootDoublePress() { Serial.println("BOOT double: no action in this build"); }
-void bootLongPress() { Serial.println("BOOT long: no action in this build"); }
+void bootLongPress() { startTimePairing(); }
 #endif
 
 void pollBootButton() {
@@ -449,6 +454,133 @@ void updateScreenLock(uint32_t now) {
 #endif
 }
 
+// ---------- hora por red: Wi-Fi NTP y Bluetooth (nettime.h, bttime.h) ----------
+// Todo es opcional: sin credenciales Wi-Fi ni movil emparejado no se enciende
+// ninguna radio y el reloj funciona como siempre.
+enum ManualSyncState { SYNC_IDLE, SYNC_WAIT_BT_STOP, SYNC_NTP, SYNC_BLE };
+static ManualSyncState manualSyncState = SYNC_IDLE;
+static uint32_t manualSyncStarted = 0, manualSyncBleCount = 0;
+// After a failed Wi-Fi attempt: a manual sync always falls back to BLE, boot only
+// when a phone is already paired.
+static bool syncBleFallback = true;
+static bool pairingFeedback = false;
+static uint32_t pairingBleCount = 0;
+
+// Progress of a manual sync (WIFISYNC / BTPAIR / 1.75C BOOT long press): a
+// short status plus detail. On the 1.75C the status is also shown as a toast
+// for `ms` milliseconds.
+void timeSyncNotice(const char *status, const char *detail, uint32_t ms) {
+  Serial.printf("Time sync: %s (%s)\n", status, detail);
+#if BOARD_AMOLED_175C
+  showControlToast(status, ms);  // "Pairing: phone Bluetooth", busy, Time OK, ...
+#endif
+}
+
+void requestTimeResync() {
+  if (manualSyncState != SYNC_IDLE) {
+    timeSyncNotice("Already syncing time", "already running", 1200);
+    return;
+  }
+  pairingFeedback = false;
+  syncBleFallback = true;
+  manualSyncBleCount = btTimeAppliedCount();
+  manualSyncStarted = millis();
+  manualSyncState = SYNC_WAIT_BT_STOP;
+  btTimeStop();  // never run Wi-Fi concurrently with an existing BLE session
+  timeSyncNotice("Syncing time...", "queued Wi-Fi NTP, then BLE CTS if needed", 30000);
+}
+
+// BTPAIR: 120 s pairing window, existing bonds kept.
+void startTimePairing() {
+  if (netTimeBusy()) {  // Wi-Fi and BLE never run together
+    timeSyncNotice("Busy", "Wi-Fi time sync running, try again in a moment", 1500);
+    return;
+  }
+  manualSyncState = SYNC_IDLE;
+  pairingFeedback = true;
+  pairingBleCount = btTimeAppliedCount();
+  timeSyncNotice("Pairing: phone Bluetooth", "open Settings > Bluetooth on the phone", 5000);
+  btSerialCommand("BTPAIR");  // exactly the serial pairing path; preserves bonds
+}
+
+// Wi-Fi did not give a time (or there are no credentials): optionally try BLE.
+static void startSyncBleFallback() {
+  if (syncBleFallback || btTimeHasBond()) {
+    manualSyncBleCount = btTimeAppliedCount();
+    btTimeStart(45000, false);
+    manualSyncState = SYNC_BLE;
+    if (syncBleFallback) {
+      timeSyncNotice("Syncing time: Bluetooth", "Wi-Fi unavailable; BLE CTS fallback 45s", 60000);
+    } else {
+      Serial.println("BLE time: advertising 45s for the paired phone (BTSYNC to retry)");
+    }
+  } else {
+    manualSyncState = SYNC_IDLE;
+  }
+}
+
+// Boot: never waits for the network. The pet starts from the stored clock; a
+// Wi-Fi time (if credentials exist) or a paired phone corrects it a moment later,
+// and Pet::syncClock() counts only the real gap, never the same minutes twice.
+static void startBootTimeSync() {
+  syncBleFallback = false;
+  manualSyncStarted = millis();
+  manualSyncBleCount = btTimeAppliedCount();
+  if (netTimeStartAsync()) {
+    manualSyncState = SYNC_NTP;
+  } else {
+    startSyncBleFallback();
+  }
+}
+
+void pollManualTimeSync() {
+  if (manualSyncState == SYNC_WAIT_BT_STOP) {
+    // Let at least one UI frame (including DMA) complete before bounded NTP.
+    if (millis() - manualSyncStarted < 200) return;
+    if (btTimeBusy()) {
+      if (millis() - manualSyncStarted > 15000) {
+        manualSyncState = SYNC_IDLE;
+        timeSyncNotice("Sync failed", "BLE did not stop", 1500);
+      }
+      return;
+    }
+    bool started = netTimeStartAsync();  // returns at once; the attempt runs on its own task
+    if (started) {
+      manualSyncState = SYNC_NTP;
+    } else {
+      startSyncBleFallback();
+    }
+  } else if (manualSyncState == SYNC_NTP) {
+    uint32_t e = 0;
+    NetTimeAsync r = netTimeAsyncTake(&e);
+    if (r == NT_OK) {
+      rtcSetEpoch(e);  // on this task: the RTC shares the I2C bus with touch and the PMU
+      pet.syncClock(rtcEpoch());
+      manualSyncState = SYNC_IDLE;
+      timeSyncNotice("Time OK", "Wi-Fi NTP", 1500);
+    } else if (r == NT_FAIL || r == NT_IDLE) {
+      startSyncBleFallback();
+    }
+  } else if (manualSyncState == SYNC_BLE) {
+    if (btTimeAppliedCount() != manualSyncBleCount) {
+      manualSyncState = SYNC_IDLE;
+      timeSyncNotice("Time OK", "BLE", 1500);
+    } else if (!btTimeBusy()) {
+      manualSyncState = SYNC_IDLE;
+      timeSyncNotice("Sync failed", "Wi-Fi and BLE", 1500);
+    }
+  }
+  if (pairingFeedback) {
+    if (btTimeAppliedCount() != pairingBleCount) {
+      pairingFeedback = false;
+      timeSyncNotice("Bluetooth time OK", "paired phone", 1500);
+    } else if (!btTimeBusy()) {
+      pairingFeedback = false;
+      timeSyncNotice("Pairing window ended", "no time received", 1500);
+    }
+  }
+}
+
 void setup() {
 #if defined(BOARD_SPOTPEAR_BALL128)
   // Hold the power latch first: on battery the board switches off without it.
@@ -458,6 +590,7 @@ void setup() {
   pinMode(LCD_BL, OUTPUT);
   digitalWrite(LCD_BL, HIGH);
 #endif
+  clockZoneBegin();  // before RTC, NTP, BLE, pet dates, or any civil-time use
   Serial.setRxBufferSize(8192);  // la transferencia a SD llega en bloques de 2 KB
   Serial.begin(115200);
   // CRITICO: sin esto, Serial.print BLOQUEA el juego cuando no hay un
@@ -465,6 +598,9 @@ void setup() {
   // y nadie lo vacia) -> con timeout 0 los mensajes se descartan
   Serial.setTxTimeoutMs(0);
   Serial.printf("TamaPoke fw v%s (%s)\n", FW_VERSION, BOARD_NAME);
+  Serial.printf("Timezone %s, selftest=%s\n",
+                clockZoneName()[0] ? clockZoneName() : "(none, UTC pass-through)",
+                clockZoneSelfTest() ? "PASS" : "FAIL");
   loadLang();  // idioma guardado (ES por defecto)
   Wire.begin(IIC_SDA, IIC_SCL);
   // CST9217 (tactil), AXP2101 (PMU) y PCF85063 (RTC) comparten este bus I2C.
@@ -562,7 +698,12 @@ void setup() {
     Serial.printf("RTC sin hora: sembrado en %u%s\n", seed,
                   seen > 1767225600UL ? " (desde la ultima hora guardada)" : "");
   }
+  // Hora por red, solo si se ha configurado: el arranque ya no espera. La mascota
+  // arranca con el reloj guardado; con credenciales Wi-Fi en NVS se intenta NTP en
+  // segundo plano, y si falla y ya hay un movil emparejado por Bluetooth (BTPAIR)
+  // se anuncia 45 s para que ponga la hora. Sin nada de eso no se enciende ninguna radio.
   pet.syncClock(e);
+  startBootTimeSync();  // background: Wi-Fi NTP, else the paired phone over BLE
 
   audioBegin();  // ES8311 + I2S + amplificador (suena un jingle de arranque)
 
@@ -627,6 +768,9 @@ void loop() {
 #if BOARD_AMOLED_175C
   pollBootButton();
 #endif
+  btTimePoll();
+  pollManualTimeSync();
+  now = millis();  // un NTP manual puede haber esperado (con timeouts acotados)
   ensureMon();
 #if BOARD_AMOLED_175C
   updateScreenLock(now);
@@ -774,7 +918,8 @@ void idleWait(PowerCtx c) {
   // debounce/releases/the next-click window.
   controlsBusy = pwrButton.active() || (!locked && bootButton.active());
 #endif
-  if (!controlsBusy && lightSleepAllowed(c) && millis() - lastRender >= 100 && !audioBusy()) {
+  bool syncBusy = manualSyncState != SYNC_IDLE || btTimeBusy();
+  if (!controlsBusy && !syncBusy && lightSleepAllowed(c) && millis() - lastRender >= 100 && !audioBusy()) {
     c.usb = usbPresentNow();
     if (!lightSleepAllowed(c)) { delay(idleDelayMs(c)); return; }
     if (touchWake && digitalRead(TP_INT) == LOW) { gTouchIrq = true; delay(1); return; }
@@ -827,6 +972,18 @@ void handleSerial() {
   }
 #endif
   if (sdSerialCommand(line)) return;
+  if (clockZoneSerialCommand(line)) return;
+  if (netSerialCommand(line)) return;
+  if ((line == "BTPAIR" || line == "BTSYNC" || line == "BTCLR") && manualSyncState == SYNC_NTP) {
+    Serial.println("ERR Wi-Fi time sync running, try again in a moment");  // Wi-Fi and BLE never overlap
+    return;
+  }
+  if (line == "BTPAIR") { startTimePairing(); return; }
+  if (line == "BTSYNC" || line == "BTCLR") {
+    manualSyncState = SYNC_IDLE;
+    pairingFeedback = false;
+  }
+  if (btSerialCommand(line)) return;
 
   if (line == "HATCH") {
     pet.eggTap(); pet.eggTap(); pet.eggTap();
@@ -853,7 +1010,13 @@ void handleSerial() {
     Serial.printf("rtc=%u\n", rtcEpoch());
     Serial.println("DONE");
   } else if (line == "TIME") {
-    Serial.printf("rtc=%u\n", rtcEpoch());
+    uint32_t epoch = rtcEpoch();
+    struct tm local = {};
+    char stamp[32] = "invalid";
+    if (clockLocalTime(epoch, local)) strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &local);
+    Serial.printf("rtc=%lu local=%s tz=%s scene_hour=%d age_min=%lu clock_selftest=%s fw=%s\n",
+                  (unsigned long)epoch, stamp, clockZoneName()[0] ? clockZoneName() : "none", sceneHour(),
+                  (unsigned long)pet.ageMinutes, clockZoneSelfTest() ? "PASS" : "FAIL", FW_VERSION);
     Serial.println("DONE");
   } else if (line == "GAL") {
     galleryOpen = !galleryOpen;
@@ -1315,7 +1478,8 @@ uint16_t lerp565(uint16_t a, uint16_t b, int i, int n) {
 // hora del dia 0-23 (de la hora real cacheada cada 30s; 13 si no hay reloj)
 int sceneHour() {
   uint32_t e = pet.lastSeenEpoch;
-  return e ? (int)((e / 3600) % 24) : 13;
+  struct tm local = {};
+  return clockLocalTime(e, local) ? local.tm_hour : 13;  // hora local (sin zona: la de siempre)
 }
 
 // suelo de cada bioma de dia (de noche se mezcla hacia el azul nocturno)
@@ -2150,19 +2314,19 @@ void drawCardStat(int y, const char *label, uint16_t val, uint16_t maxBar, uint1
 }
 
 // ---------- ajuste de hora en pantalla (deslizar abajo) ----------
-// El usuario pone su hora LOCAL a ojo; el firmware la usa tal cual, asi que
-// no hay que gestionar zona horaria. Preserva el dia (no rompe racha/edad).
+// El usuario pone su hora LOCAL. Sin zona horaria (lo normal) se usa tal cual,
+// como siempre; con una zona puesta (TZ) se convierte a UTC con mktime.
+// Preserva el dia local (no rompe racha/edad) y no aplica envejecimiento.
 
 void openClock() {
   uint32_t e = pet.lastSeenEpoch ? pet.lastSeenEpoch : rtcEpoch();
-  clockH = (e / 3600) % 24;
-  clockM = (e / 60) % 60;
+  clockEditFields(e, clockH, clockM);
   clockOpen = true;
 }
 
 void applyClock() {
   uint32_t base = pet.lastSeenEpoch ? pet.lastSeenEpoch : rtcEpoch();
-  uint32_t e = (base / 86400) * 86400 + (uint32_t)clockH * 3600 + (uint32_t)clockM * 60;
+  uint32_t e = clockEditEpoch(base, clockH, clockM);  // always yields a time, even with no RTC yet
   rtcSetEpoch(e);
   pet.setClock(e);
   clockOpen = false;
