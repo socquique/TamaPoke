@@ -42,6 +42,7 @@
 #include "pet.h"
 #include "sdmon.h"
 #include "rtcbat.h"
+#include "batcurve.h"
 #include "i18n.h"
 #include "audio.h"
 #include "blit.h"
@@ -1587,6 +1588,7 @@ static uint32_t screenKey() {
     h = mixKey(h, audioVolume());
     h = mixKey(h, userDim);
     h = mixKey(h, gLang);
+    h = mixKey(h, batGaugeKey(batPercent(), batCharging()));  // repaint when the gauge changes
   } else if (cardOpen) {
     for (uint32_t v : { (uint32_t)pet.speciesId, (uint32_t)pet.shiny, (uint32_t)pet.ageMinutes, (uint32_t)pet.streak,
                         (uint32_t)pet.bestStreak, (uint32_t)pet.bond, (uint32_t)pet.medals, (uint32_t)pet.weight,
@@ -2198,6 +2200,7 @@ static void drawLevelBars(int x, int lit) {
 void renderClock() {
   gfx->fillScreen(RGB565_BLACK);
   fillBackdrop(UI_BG_DAY);
+  drawBattery(UI_INK);
   gfx->setTextColor(UI_INK);
   setSize(3);
   setCur(centerX(T(S_SET_TIME), 3), 44);
@@ -2755,19 +2758,29 @@ void galleryTap(int16_t x, int16_t y) {
   galleryPmd.load(dex, pet.isShinyRegistered(dex));
 }
 
-void drawBattery() {
+// `ink` is the colour for a healthy, not-charging battery. The pet screen follows
+// the day/night ink; the clock/settings screen always has the light day backdrop
+// and passes UI_INK, otherwise the gauge is almost invisible there at night.
+void drawBattery(uint16_t ink) {
   int pc = batPercent();
   if (pc < 0) return;  // sin bateria conectada
-  int x = CX - 14, y = 12, w = 24, h = 11;
+  int w = 24, h = 11, nub = 3, y = 12;
   bool charging = batCharging();
   uint16_t col = charging ? UI_BAR_OK
-                 : (pc >= 40) ? inkColor()
+                 : (pc >= 40) ? ink
                  : (pc >= 15) ? UI_BAR_WARN
                               : UI_BAR_BAD;
+  uint8_t shown = (uint8_t)(pc > 100 ? 100 : pc);
+  char label[8];
+  snprintf(label, sizeof(label), "%u%%", shown);
+  setSize(2);
+  int tw = textW(label, 2);
+  const int gap = 4, iconW = w + nub;
+  int x = CX - (iconW + gap + tw) / 2;
   gfx->drawRoundRect(x, y, w, h, 2, col);
-  gfx->fillRect(x + w, y + 3, 3, 5, col);  // borne
+  gfx->fillRect(x + w, y + 3, nub, 5, col);  // borne
   if (charging) {
-    // rayo de carga (zigzag) en vez de la barra de nivel
+    // rayo de carga (zigzag) en vez de la barra de nivel; el porcentaje sigue al lado
     uint16_t bolt = C565(0xff, 0xd9, 0x4a);
     int bx = x + w / 2;
     gfx->fillTriangle(bx + 3, y + 1, bx - 4, y + 6, bx + 1, y + 6, bolt);
@@ -2776,10 +2789,14 @@ void drawBattery() {
     int fw = (w - 4) * pc / 100;
     if (fw > 0) gfx->fillRect(x + 2, y + 2, fw, h - 4, col);
   }
+  // cifra al lado del icono (tamano 2, como la racha): se lee de un vistazo
+  gfx->setTextColor(col);
+  setCur(x + iconW + gap, y - 2);  // texto 16 px, icono 11: centros alineados
+  printT(label);
 }
 
 void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
-  drawBattery();
+  drawBattery(inkColor());
   gfx->setTextColor(nameColor);
   setSize(3);
   setCur(centerX(name, 3), 52);

@@ -8,6 +8,16 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
 
 ## [Unreleased]
 
+### Added
+
+- **Battery percentage as a number** next to the existing gauge at the top of
+  the pet screen, and on the clock/settings screen (swipe down). Charging still
+  shows the bolt in the icon, and the number stays visible so the level is not
+  hidden while charging. On AXP2101 boards, battery detection is also enabled
+  at start (as in Waveshare's example). Boards with no battery still hide the
+  gauge. On the clock/settings screen the gauge uses the dark ink at night too,
+  and the screen repaints when the level or the charging state changes.
+
 ## [1.23] - 2026-12-03
 
 ### Changed

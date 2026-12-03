@@ -101,3 +101,14 @@ TEST(batcurve, bola_tabla_adc_monotona) {
     prev = p;
   }
 }
+
+TEST(batcurve, clave_del_indicador_cambia_con_porcentaje_y_carga) {
+  CHECK_EQ(batGaugeKey(50, false), batGaugeKey(50, false));
+  CHECK(batGaugeKey(50, false) != batGaugeKey(51, false));
+  CHECK(batGaugeKey(50, false) != batGaugeKey(50, true));
+  CHECK(batGaugeKey(-1, false) != batGaugeKey(0, false));  // sin bateria != 0 %
+  CHECK_EQ(batGaugeKey(150, true), batGaugeKey(100, true));  // se muestra como maximo 100
+  // every shown percentage (with and without charging) has its own key
+  for (int a = 0; a <= 100; a++)
+    for (int b = a + 1; b <= 100; b++) CHECK(batGaugeKey(a, false) != batGaugeKey(b, false));
+}
