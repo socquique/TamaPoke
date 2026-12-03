@@ -11,6 +11,8 @@ static SPIClass sdSpi(FSPI);
 static fs::FS &SpriteFS = SD;
 #else
 #include <SD_MMC.h>
+#include <driver/sdmmc_host.h>
+#include <esp_vfs_fat.h>
 static fs::FS &SpriteFS = SD_MMC;
 #endif
 
@@ -155,9 +157,8 @@ const uint8_t *SdThumbs::get(int16_t dex) const {
 #define SD_CAN_FORMAT (HAS_SD && !SD_SPI && !BOARD_AMOLED_175C)
 
 #if SD_CAN_FORMAT
-// La libreria intenta montar antes de formatear: una tarjeta que se lee no se borra nunca.
-static bool sdMount(bool formatIfUnreadable) {
-  sdReady = SD_MMC.begin("/sdcard", true /* modo 1-bit */, formatIfUnreadable);
+static bool sdMount() {
+  sdReady = SD_MMC.begin("/sdcard", true /* modo 1-bit */, false /* no formatear */);
   if (sdReady) {
     Serial.printf("SD montada: %llu MB\n", SD_MMC.cardSize() / (1024ULL * 1024ULL));
     SD_MMC.mkdir("/mons");
@@ -165,6 +166,32 @@ static bool sdMount(bool formatIfUnreadable) {
     Serial.println("SD no detectada o sin formato FAT32 (el juego usa los sprites de flash)");
   }
   return sdReady;
+}
+
+// Formatea una tarjeta que no monta. No se usa el formateo de SD_MMC.begin(): deja clusters de 512
+// bytes, y en una tarjeta de 16 GB escribir esas FAT tarda mas de 3 minutos. Con 32 KB son segundos.
+// Primero se intenta montar: una tarjeta que se lee no se borra nunca.
+static bool sdFormat() {
+  sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+  host.slot = SDMMC_HOST_SLOT_1;
+  host.flags = SDMMC_HOST_FLAG_1BIT;
+  sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+  slot.clk = (gpio_num_t)SDMMC_CLK;
+  slot.cmd = (gpio_num_t)SDMMC_CMD;
+  slot.d0 = (gpio_num_t)SDMMC_DATA;
+  slot.width = 1;
+  esp_vfs_fat_sdmmc_mount_config_t cfg = {};
+  cfg.format_if_mount_failed = true;
+  cfg.max_files = 1;
+  cfg.allocation_unit_size = 32 * 1024;
+  sdmmc_card_t *card = nullptr;
+  esp_err_t err = esp_vfs_fat_sdmmc_mount("/sdfmt", &host, &slot, &cfg, &card);
+  if (err != ESP_OK) {
+    Serial.printf("SD: no se pudo formatear (0x%x)\n", err);
+    return false;
+  }
+  esp_vfs_fat_sdcard_unmount("/sdfmt", card);
+  return sdMount();
 }
 #endif
 
@@ -206,7 +233,7 @@ bool sdBegin() {
   // Nunca formatea al arrancar: una tarjeta que no monta (exFAT de una camara, p. ej.) puede llevar
   // ficheros del usuario. Solo con SDFORMAT, que el instalador web manda tras pedir confirmacion.
   SD_MMC.setPins(SDMMC_CLK, SDMMC_CMD, SDMMC_DATA);
-  return sdMount(false);
+  return sdMount();
 #else
   // placa sin SD: el juego va solo con los sprites de flash
   Serial.println("SD no disponible en esta placa (el juego usa los sprites de flash)");
@@ -359,7 +386,7 @@ bool sdSerialCommand(const String &line) {
     return true;
   } else if (line == "SDFORMAT") {  // formatea a FAT32 una tarjeta que no monta (la borra entera)
 #if SD_CAN_FORMAT
-    if (!sdReady && sdMount(true)) {
+    if (!sdReady && sdFormat()) {
       sdDirty = true;
       Serial.println("DONE");
       return true;
