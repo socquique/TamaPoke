@@ -151,6 +151,23 @@ const uint8_t *SdThumbs::get(int16_t dex) const {
   return data + off;
 }
 
+// solo las placas con SDMMC (1.75 original y bola 1.28) pueden formatear; en las demas SDFORMAT da ERR
+#define SD_CAN_FORMAT (HAS_SD && !SD_SPI && !BOARD_AMOLED_175C)
+
+#if SD_CAN_FORMAT
+// La libreria intenta montar antes de formatear: una tarjeta que se lee no se borra nunca.
+static bool sdMount(bool formatIfUnreadable) {
+  sdReady = SD_MMC.begin("/sdcard", true /* modo 1-bit */, formatIfUnreadable);
+  if (sdReady) {
+    Serial.printf("SD montada: %llu MB\n", SD_MMC.cardSize() / (1024ULL * 1024ULL));
+    SD_MMC.mkdir("/mons");
+  } else {
+    Serial.println("SD no detectada o sin formato FAT32 (el juego usa los sprites de flash)");
+  }
+  return sdReady;
+}
+#endif
+
 bool sdBegin() {
 #if BOARD_AMOLED_175C
   // Do not auto-format: a failed mount almost always means the LittleFS image
@@ -186,15 +203,10 @@ bool sdBegin() {
   }
   return sdReady;
 #elif HAS_SD
+  // Nunca formatea al arrancar: una tarjeta que no monta (exFAT de una camara, p. ej.) puede llevar
+  // ficheros del usuario. Solo con SDFORMAT, que el instalador web manda tras pedir confirmacion.
   SD_MMC.setPins(SDMMC_CLK, SDMMC_CMD, SDMMC_DATA);
-  sdReady = SD_MMC.begin("/sdcard", true /* modo 1-bit */, true /* formatea si no monta */);
-  if (sdReady) {
-    Serial.printf("SD montada: %llu MB\n", SD_MMC.cardSize() / (1024ULL * 1024ULL));
-    SD_MMC.mkdir("/mons");
-  } else {
-    Serial.println("SD no detectada (el juego usa los sprites de flash)");
-  }
-  return sdReady;
+  return sdMount(false);
 #else
   // placa sin SD: el juego va solo con los sprites de flash
   Serial.println("SD no disponible en esta placa (el juego usa los sprites de flash)");
@@ -278,6 +290,8 @@ void SdMon::unload() {
 // Protocolo de carga por USB (para llenar el almacenamiento de sprites (SD o LittleFS) por USB):
 //   PUT <ruta> <bytes>\n  + datos crudos   -> "OK" ... "DONE"
 //   LS\n                                   -> listado de /mons
+//   SDINFO\n                               -> espacio, y si la tarjeta se lee o se puede formatear
+//   SDFORMAT\n                             -> formatea una tarjeta que no monta; si ya se lee, ERR
 // Usar con tools/send_sd.py
 // ---------------------------------------------------------------------------
 
@@ -339,7 +353,19 @@ bool sdSerialCommand(const String &line) {
 #else
     Serial.printf("total=%llu used=%llu\n", SD_MMC.totalBytes(), SD_MMC.usedBytes());
 #endif
+    // el instalador web solo ofrece formatear si ve canformat=1
+    Serial.printf("ready=%d canformat=%d\n", sdReady ? 1 : 0, (SD_CAN_FORMAT && !sdReady) ? 1 : 0);
     Serial.println("DONE");
+    return true;
+  } else if (line == "SDFORMAT") {  // formatea a FAT32 una tarjeta que no monta (la borra entera)
+#if SD_CAN_FORMAT
+    if (!sdReady && sdMount(true)) {
+      sdDirty = true;
+      Serial.println("DONE");
+      return true;
+    }
+#endif
+    Serial.println("ERR");
     return true;
   } else if (line == "LS") {
     File dir = SpriteFS.open("/mons");

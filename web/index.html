@@ -59,7 +59,7 @@
 
   <h2><span class="num">2</span>Load the sprites onto the microSD</h2>
   <div class="step">
-    <p>Put a microSD into the board (it formats itself). Press <b>Connect board</b>
+    <p>Put a microSD into the board. Press <b>Connect board</b>
        and then <b>Load sprites</b>: they download and copy over USB automatically
        (~40 MB, a few minutes). Don't remove the card.</p>
     <p class="note">Close the step-1 install tab first (only one program can use
@@ -70,6 +70,12 @@
     </div>
     <p class="note">Have your own <code>.bin</code> files? <label style="cursor:pointer;text-decoration:underline">pick them manually<input id="files" type="file" accept=".bin" multiple disabled hidden></label></p>
     <p class="note">🎨 Want to make your own sprites? See <a href="https://github.com/socquique/TamaPoke#generate-and-load-the-sprites-yourself" target="_blank">how to generate &amp; load them</a> in the repo.</p>
+    <div id="format" hidden>
+      <p>⚠️ <b>The board can't read a microSD.</b> If there isn't one in it, insert it, restart the
+         board and reload this page. If there is, it needs formatting to FAT32, which
+         <b>erases everything on it</b>.</p>
+      <button id="doformat">Format the card and erase it</button>
+    </div>
     <div class="bar" id="bar"><div></div></div>
     <pre id="log"></pre>
   </div>
@@ -103,15 +109,23 @@ const supported = 'serial' in navigator;
 if (!supported) { document.getElementById('unsupported').style.display='block';
   document.getElementById('connect').disabled = true; }
 
-let port, reader, writer, lineBuf = '';
+let port, reader, writer, lineBuf = '', pendingRead = null;
 
 async function readLine(timeoutMs = 6000) {
   const deadline = Date.now() + timeoutMs;
   while (true) {
     const nl = lineBuf.indexOf('\n');
     if (nl >= 0) { const l = lineBuf.slice(0, nl).trim(); lineBuf = lineBuf.slice(nl + 1); return l; }
-    if (Date.now() > deadline) return null;
-    const { value, done } = await reader.read();
+    const left = deadline - Date.now();
+    if (left <= 0) return null;
+    // the read stays pending after a timeout, so the next call picks up its data
+    pendingRead ??= reader.read();
+    let timer;
+    const r = await Promise.race([pendingRead, new Promise(ok => { timer = setTimeout(() => ok(null), left); })]);
+    clearTimeout(timer);
+    if (!r) return null;
+    pendingRead = null;
+    const { value, done } = r;
     if (done) return null;
     lineBuf += new TextDecoder().decode(value);
   }
@@ -139,6 +153,19 @@ async function sendOne(name, data) {
     if (!await waitFor('#')) return false;
   }
   return await waitFor('DONE', 30000);
+}
+
+// asks the board about its card. Firmware up to 1.22 doesn't send canformat (it formats at boot)
+async function cardNeedsFormat() {
+  await writer.write(enc.encode('SDINFO\n'));
+  const deadline = Date.now() + 4000;
+  let canFormat = false;
+  while (Date.now() < deadline) {
+    const l = await readLine(deadline - Date.now());
+    if (l === null || l === 'DONE') break;
+    if (/\bcanformat=1\b/.test(l)) canFormat = true;
+  }
+  return canFormat;
 }
 
 // splits the sprites.pak bundle (TPAK) into its individual files
@@ -197,11 +224,34 @@ document.getElementById('connect').onclick = async () => {
     reader = port.readable.getReader();
     writer = port.writable.getWriter();
     lineBuf = '';
-    log('Connected. Press "Load sprites".');
-    document.getElementById('auto').disabled = false;
-    document.getElementById('files').disabled = false;
     document.getElementById('connect').disabled = true;
-  } catch (e) { log('Could not connect: ' + e.message); }
+    if (await cardNeedsFormat()) {
+      document.getElementById('format').hidden = false;
+      log('Connected, but the board can\'t read a microSD.');
+    } else cardReady('Connected.');
+  } catch (e) { log('Could not connect: ' + e.message); document.getElementById('connect').disabled = false; }
+};
+
+function cardReady(msg) {
+  document.getElementById('format').hidden = true;
+  document.getElementById('auto').disabled = false;
+  document.getElementById('files').disabled = false;
+  log(msg + ' Press "Load sprites".');
+}
+
+document.getElementById('doformat').onclick = async () => {
+  if (!confirm('Format the microSD in the board? Everything on it will be erased.')) return;
+  const btn = document.getElementById('doformat');
+  btn.disabled = true;
+  log('Formatting the card, this can take a minute...');
+  try {
+    await writer.write(enc.encode('SDFORMAT\n'));
+    if (await waitFor('DONE', 180000)) {
+      clearResumeSet();  // the card is empty now: nothing from an earlier attempt is on it
+      cardReady('Card formatted.');
+    } else log('Could not format it. Check that a card is inserted, restart the board and reload this page.');
+  } catch (e) { log('Could not format it: ' + e.message); }
+  btn.disabled = false;
 };
 
 document.getElementById('auto').onclick = async () => {

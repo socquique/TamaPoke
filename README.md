@@ -251,7 +251,9 @@ the SD over Web Serial, no Arduino needed. Serve it over HTTPS or `localhost`
 All sprites come from **[PMD SpriteCollab](https://github.com/PMDCollab/SpriteCollab)**
 (CC BY-NC). You can regenerate the whole set and load it onto your board with the
 pipeline below — the firmware accepts files over USB (PUT protocol with per-block
-ACK), so you don't have to remove the card (it formats the SD to FAT if needed).
+ACK), so you don't have to remove the card. It has to be FAT32: if the board can't
+read it, the [web installer](https://socquique.github.io/TamaPoke/web/) offers to
+format it (that erases the card). The board never formats a card by itself.
 
 ```bash
 python3 tools/pack_pmd.py       # fetch + pack PMD sprites: the 151 + shiny -> tools/sdcard/mons/p[s]NNN.bin

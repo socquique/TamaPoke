@@ -8,6 +8,18 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
 
 ## [Unreleased]
 
+### Changed
+
+- **The board no longer formats the microSD by itself** (original 1.75 and SpotPear Ball). A card
+  it couldn't read, such as an exFAT one from a camera, was wiped at boot. Now
+  the web installer offers to format it and asks first. Suggested by Mu-Muu (#50).
+
+### Fixed
+
+- Care mistakes stop at 255 instead of going back to 0 (Mu-Muu, #50).
+- Setting the clock back across midnight no longer resets the streak (Mu-Muu, #50).
+- A sprite that was only half sent over USB is removed from the card (Mu-Muu, #50).
+
 ## [1.22] - 2026-11-23
 
 ### Changed
