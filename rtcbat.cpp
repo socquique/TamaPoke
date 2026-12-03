@@ -76,6 +76,7 @@ bool batBegin() {
   pmuOk = pmu.begin(Wire, AXP2101_SLAVE_ADDRESS, IIC_SDA, IIC_SCL);
   if (!pmuOk) { Serial.println("AXP2101 no detectado"); return false; }
   pmu.enableBattVoltageMeasure();
+  pmu.enableBattDetection();  // como el ejemplo de Waveshare: si queda apagada, isBatteryConnect() es falso y no hay icono
   pmu.setSysPowerDownVoltage(BAT_HW_CUTOFF_MV);  // respaldo: el PMU corta solo si el firmware no llega a tiempo
   return true;
 }

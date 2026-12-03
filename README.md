@@ -416,8 +416,10 @@ beach, forest, volcano, mountain, snow). Sleeping forces night.
 
 ## Battery
 
-The percentage on screen comes from a typical single-cell LiPo discharge curve (`batcurve.h`) over a smoothed
-voltage, and only goes down while discharging; on USB or while charging the PMU's own gauge is used. When the
+A battery icon and percentage sit at the top of the pet screen and on the clock/settings screen (swipe down).
+While charging, the icon shows a bolt and the number stays visible. The figure comes from a typical single-cell
+LiPo discharge curve (`batcurve.h`) over a smoothed
+voltage, and only goes down while discharging; on USB or while charging the PMU's own E-gauge is used. When the
 smoothed voltage stays under 3.30 V for 30 s the pet is saved and the PMU powers off (not in the first 30 s
 after boot); the PMU itself is set to cut at 3.1 V as a backstop.
 

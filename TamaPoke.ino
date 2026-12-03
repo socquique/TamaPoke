@@ -2198,6 +2198,7 @@ static void drawLevelBars(int x, int lit) {
 void renderClock() {
   gfx->fillScreen(RGB565_BLACK);
   fillBackdrop(UI_BG_DAY);
+  drawBattery();
   gfx->setTextColor(UI_INK);
   setSize(3);
   setCur(centerX(T(S_SET_TIME), 3), 44);
@@ -2758,16 +2759,23 @@ void galleryTap(int16_t x, int16_t y) {
 void drawBattery() {
   int pc = batPercent();
   if (pc < 0) return;  // sin bateria conectada
-  int x = CX - 14, y = 12, w = 24, h = 11;
+  int w = 24, h = 11, nub = 3, y = 12;
   bool charging = batCharging();
   uint16_t col = charging ? UI_BAR_OK
                  : (pc >= 40) ? inkColor()
                  : (pc >= 15) ? UI_BAR_WARN
                               : UI_BAR_BAD;
+  uint8_t shown = (uint8_t)(pc > 100 ? 100 : pc);
+  char label[8];
+  snprintf(label, sizeof(label), "%u%%", shown);
+  setSize(2);
+  int tw = textW(label, 2);
+  const int gap = 4, iconW = w + nub;
+  int x = CX - (iconW + gap + tw) / 2;
   gfx->drawRoundRect(x, y, w, h, 2, col);
-  gfx->fillRect(x + w, y + 3, 3, 5, col);  // borne
+  gfx->fillRect(x + w, y + 3, nub, 5, col);  // borne
   if (charging) {
-    // rayo de carga (zigzag) en vez de la barra de nivel
+    // rayo de carga (zigzag) en vez de la barra de nivel; el porcentaje sigue al lado
     uint16_t bolt = C565(0xff, 0xd9, 0x4a);
     int bx = x + w / 2;
     gfx->fillTriangle(bx + 3, y + 1, bx - 4, y + 6, bx + 1, y + 6, bolt);
@@ -2776,6 +2784,10 @@ void drawBattery() {
     int fw = (w - 4) * pc / 100;
     if (fw > 0) gfx->fillRect(x + 2, y + 2, fw, h - 4, col);
   }
+  // cifra al lado del icono (tamano 2, como la racha): se lee de un vistazo
+  gfx->setTextColor(col);
+  setCur(x + iconW + gap, y - 2);  // texto 16 px, icono 11: centros alineados
+  printT(label);
 }
 
 void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
