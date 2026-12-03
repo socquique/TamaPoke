@@ -8,6 +8,8 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
 
 ## [Unreleased]
 
+## [1.23] - 2026-12-03
+
 ### Changed
 
 - **The board no longer formats the microSD by itself** (original 1.75 and SpotPear Ball). A card
