@@ -974,7 +974,8 @@ void handleSerial() {
   if (sdSerialCommand(line)) return;
   if (clockZoneSerialCommand(line)) return;
   if (netSerialCommand(line)) return;
-  if ((line == "BTPAIR" || line == "BTSYNC" || line == "BTCLR") && manualSyncState == SYNC_NTP) {
+  if ((line == "BTPAIR" || line == "BTSYNC" || line == "BTCLR" || line.startsWith("BTHEAP")) &&
+      manualSyncState == SYNC_NTP) {
     Serial.println("ERR Wi-Fi time sync running, try again in a moment");  // Wi-Fi and BLE never overlap
     return;
   }

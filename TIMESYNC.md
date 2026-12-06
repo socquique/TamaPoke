@@ -44,6 +44,7 @@ BTPAIR    # 120 s pairing window (Just Works, no PIN); existing bonds kept
 BTSYNC    # 45 s sync window; only an already-paired phone is served
 BT?       # state, bond count, last result
 BTCLR     # forget all bonds (also forget TamaPoke on the phone)
+BTHEAP 5  # 5 phone-less sessions, prints the heap before/after each (1-20)
 ```
 
 Pair once: send `BTPAIR` (or, on the Waveshare 1.75C, long-press the BOOT
@@ -147,3 +148,27 @@ libc self-test of it (local time round trip, local midnight, clock editor).
 | `pet.cpp` / `.h` | Local day boundary, re-sync anchor |
 | `TamaPoke.ino` | Background boot sync, `WIFISYNC` flow, 1.75C BOOT long-press pairing, local scene hour and clock editor, `TIME` |
 | `test/test_clockzone.cpp` | Host tests for all of the above that don't need a radio |
+
+## Checking that Bluetooth gives its memory back
+
+Every Bluetooth window is a full start, advertise and stop cycle, so the free
+heap after it should be the same as before it. Each session prints, on serial:
+
+```
+BLE heap: session start free=... largest=... min=...
+BLE heap: session 3 done before=... after=... lost=... total=... largest=... min=...
+```
+
+`lost` is what that session kept (0 is right, small jitter of a few bytes is
+normal) and `total` is the sum since the first session after boot. The first
+session after boot also pays for objects that are created once and kept, so
+judge from the second one on. `BTHEAP 5` runs five sessions with no phone and
+ends with `steady_lost_per_session=`, which is the number to watch.
+`BTHEAP` answers `ERR` while Wi-Fi time sync or another Bluetooth session runs.
+
+(History: the time service used to be created with the Arduino
+`BLEServer::createService()`; arduino-esp32 does not free the service and
+characteristic objects when `BLEDevice::deinit()` runs, so every session kept
+about 1 KB (measured on a 1.75C) of them. `bttime.cpp` now registers the service from static
+NimBLE tables, so there is nothing to free. Sessions had been reported to lose
+about 2 KB, so `BTHEAP` is the way to see whether anything else is left.)
