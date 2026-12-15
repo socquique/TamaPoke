@@ -260,6 +260,20 @@ static const int16_t STARTER_DEX[3] = { 1, 4, 7 };
 #define STARTER_ROW_Y 110
 #define STARTER_ROW_H 70
 #define STARTER_ROW_GAP 8
+
+// pildoras de idioma centradas en y; rellena la activa
+#define LANG_PILL_Y 296
+#define LANG_PILL_H 30
+#define LANG_PILL_X (336 + UI_DX)          // pildora de idioma (cicla LANG_COUNT al tocar)
+#define LANG_PILL_W 96
+#define SND_PILL_X (34 + UI_DX)          // pildora de sonido (cicla alto, medio, bajo y apagado)
+#define SND_PILL_W 96
+#define BRI_PILL_X (183 + UI_DX)         // pildora de brillo, centrada (cicla los niveles al tocar)
+#define BRI_PILL_W 100
+static const char *const LANG_CODES[LANG_COUNT] = { "ES", "EN", "FR", "DE", "IT", "PT", "JA", "KO", "NL" };
+
+#define STARTER_LANG_X (185 + UI_DX)    // pildora de idioma de la eleccion de inicial, centrada
+#define STARTER_LANG_Y 350
 // boton-CTA de evolucion (centrado, mitad de pantalla)
 #define EVO_BTN_W 256
 #define EVO_BTN_H 64
@@ -1349,6 +1363,13 @@ void onSwipe(int dir) {
 void onTap(int16_t x, int16_t y) {
   // Serial.printf("TOUCH %d %d\n", x, y);  // diagnostico (silenciado: satura el log)
   if (pet.awaitingStarter()) {  // primera partida: elegir inicial
+    if (y >= STARTER_LANG_Y && y <= STARTER_LANG_Y + LANG_PILL_H && x >= STARTER_LANG_X &&
+        x < STARTER_LANG_X + LANG_PILL_W) {  // pildora de idioma bajo las tres filas
+      setLang((Lang)((gLang + 1) % LANG_COUNT));
+      applyLangFont();
+      sfxPlay(SFX_TAP);
+      return;
+    }
     for (int i = 0; i < 3; i++) {
       int ry = STARTER_ROW_Y + i * (STARTER_ROW_H + STARTER_ROW_GAP);
       if (x >= 70 + UI_DX && x <= 396 + UI_DX && y >= ry && y <= ry + STARTER_ROW_H) {
@@ -1585,6 +1606,18 @@ static inline void fillBackdrop(uint16_t colour) {
 #endif
 }
 
+// pildora de idioma: cicla los idiomas al tocar (ajustes y eleccion de inicial)
+static void drawLangPill(int x, int y) {
+  gfx->fillRoundRect(x, y, LANG_PILL_W, LANG_PILL_H, 8, UI_WHITE);
+  gfx->drawRoundRect(x, y, LANG_PILL_W, LANG_PILL_H, 8, UI_INK);
+  char lp[10];
+  snprintf(lp, sizeof(lp), "%s >", LANG_CODES[gLang]);
+  gfx->setTextColor(UI_INK);
+  setSize(2);
+  setCur(x + (LANG_PILL_W - textW(lp, 2)) / 2, y + 8);
+  printT(lp);
+}
+
 void renderStarterSelect() {
   gfx->fillScreen(RGB565_BLACK);
   fillBackdrop(UI_BG_DAY);
@@ -1606,6 +1639,7 @@ void renderStarterSelect() {
     setCur(178 + UI_DX, ry + 24);
     printT(dexName(d));
   }
+  drawLangPill(STARTER_LANG_X, STARTER_LANG_Y);
   flushUI();
 }
 
@@ -1744,6 +1778,7 @@ static uint32_t screenKey() {
   uint32_t h = 2166136261u;
   h = mixKey(h, pet.awaitingStarter() ? 1 : kbOpen ? 2 : clockOpen ? 3 : 4 + cardPage);
   h = mixKey(h, sdEpoch);
+  if (pet.awaitingStarter()) h = mixKey(h, gLang);  // la pildora de idioma cambia la pantalla
   if (kbOpen) {
     h = mixKey(h, nameLen);
     for (int i = 0; i < nameLen; i++) h = mixKey(h, (uint8_t)nameBuf[i]);
@@ -2342,17 +2377,6 @@ void drawClockBtn(int x, int y, const char *l) {
   printT(l);
 }
 
-// pildoras de idioma centradas en y; rellena la activa
-#define LANG_PILL_Y 296
-#define LANG_PILL_H 30
-#define LANG_PILL_X (336 + UI_DX)          // pildora de idioma (cicla LANG_COUNT al tocar)
-#define LANG_PILL_W 96
-#define SND_PILL_X (34 + UI_DX)          // pildora de sonido (cicla alto, medio, bajo y apagado)
-#define SND_PILL_W 96
-#define BRI_PILL_X (183 + UI_DX)         // pildora de brillo, centrada (cicla los niveles al tocar)
-#define BRI_PILL_W 100
-static const char *const LANG_CODES[LANG_COUNT] = { "ES", "EN", "FR", "DE", "IT", "PT", "JA", "KO", "NL" };
-
 // tres barras crecientes (brillo, volumen); las `lit` primeras van rellenas
 static void drawLevelBars(int x, int lit) {
   for (int i = 0; i < 3; i++) {
@@ -2420,15 +2444,7 @@ void renderClock() {
     drawLevelBars(BRI_PILL_X + 52, BRIGHT_LEVELS - userDim);
   }
 
-  // selector de idioma: una pildora que cicla los 6 idiomas al tocar
-  gfx->fillRoundRect(LANG_PILL_X, LANG_PILL_Y, LANG_PILL_W, LANG_PILL_H, 8, UI_WHITE);
-  gfx->drawRoundRect(LANG_PILL_X, LANG_PILL_Y, LANG_PILL_W, LANG_PILL_H, 8, UI_INK);
-  char lp[10];
-  snprintf(lp, sizeof(lp), "%s >", LANG_CODES[gLang]);
-  gfx->setTextColor(UI_INK);
-  setSize(2);
-  setCur(LANG_PILL_X + (LANG_PILL_W - textW(lp, 2)) / 2, LANG_PILL_Y + 8);
-  printT(lp);
+  drawLangPill(LANG_PILL_X, LANG_PILL_Y);
 
   gfx->fillRoundRect(133 + UI_DX, 340, 200, 48, 14, UI_BAR_OK);
   gfx->setTextColor(UI_BG_DAY);

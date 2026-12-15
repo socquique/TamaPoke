@@ -8,6 +8,13 @@ Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
 
 ## [Unreleased]
 
+### Added
+
+- **Language pill on the starter choice screen.** A brand new device could only be
+  switched out of English after picking a starter, because swipe-down is blocked
+  until then. The same pill as the settings screen now sits under the three
+  starters, so the language can be set first (#57).
+
 ### Fixed
 
 - **Each Bluetooth session left some free heap unreturned until the next reboot**
