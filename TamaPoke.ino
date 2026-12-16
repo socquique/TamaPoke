@@ -272,8 +272,10 @@ static const int16_t STARTER_DEX[3] = { 1, 4, 7 };
 #define BRI_PILL_W 100
 static const char *const LANG_CODES[LANG_COUNT] = { "ES", "EN", "FR", "DE", "IT", "PT", "JA", "KO", "NL" };
 
-#define STARTER_LANG_X (185 + UI_DX)    // pildora de idioma de la eleccion de inicial, centrada
-#define STARTER_LANG_Y 350
+#define STARTER_LANG_W 140
+#define STARTER_LANG_H 44
+#define STARTER_LANG_X (163 + UI_DX)    // pildora de idioma de la eleccion de inicial, centrada
+#define STARTER_LANG_Y 342
 // boton-CTA de evolucion (centrado, mitad de pantalla)
 #define EVO_BTN_W 256
 #define EVO_BTN_H 64
@@ -1363,8 +1365,8 @@ void onSwipe(int dir) {
 void onTap(int16_t x, int16_t y) {
   // Serial.printf("TOUCH %d %d\n", x, y);  // diagnostico (silenciado: satura el log)
   if (pet.awaitingStarter()) {  // primera partida: elegir inicial
-    if (y >= STARTER_LANG_Y && y <= STARTER_LANG_Y + LANG_PILL_H && x >= STARTER_LANG_X &&
-        x < STARTER_LANG_X + LANG_PILL_W) {  // pildora de idioma bajo las tres filas
+    if (y >= STARTER_LANG_Y - 4 && y <= STARTER_LANG_Y + STARTER_LANG_H + 24 &&
+        x >= STARTER_LANG_X - 24 && x < STARTER_LANG_X + STARTER_LANG_W + 24) {  // zona de toque mas ancha que el dibujo  // pildora de idioma bajo las tres filas
       setLang((Lang)((gLang + 1) % LANG_COUNT));
       applyLangFont();
       sfxPlay(SFX_TAP);
@@ -1607,14 +1609,14 @@ static inline void fillBackdrop(uint16_t colour) {
 }
 
 // pildora de idioma: cicla los idiomas al tocar (ajustes y eleccion de inicial)
-static void drawLangPill(int x, int y) {
-  gfx->fillRoundRect(x, y, LANG_PILL_W, LANG_PILL_H, 8, UI_WHITE);
-  gfx->drawRoundRect(x, y, LANG_PILL_W, LANG_PILL_H, 8, UI_INK);
+static void drawLangPill(int x, int y, int w = LANG_PILL_W, int h = LANG_PILL_H) {
+  gfx->fillRoundRect(x, y, w, h, 8, UI_WHITE);
+  gfx->drawRoundRect(x, y, w, h, 8, UI_INK);
   char lp[10];
   snprintf(lp, sizeof(lp), "%s >", LANG_CODES[gLang]);
   gfx->setTextColor(UI_INK);
   setSize(2);
-  setCur(x + (LANG_PILL_W - textW(lp, 2)) / 2, y + 8);
+  setCur(x + (w - textW(lp, 2)) / 2, y + (h - 14) / 2);
   printT(lp);
 }
 
@@ -1639,7 +1641,7 @@ void renderStarterSelect() {
     setCur(178 + UI_DX, ry + 24);
     printT(dexName(d));
   }
-  drawLangPill(STARTER_LANG_X, STARTER_LANG_Y);
+  drawLangPill(STARTER_LANG_X, STARTER_LANG_Y, STARTER_LANG_W, STARTER_LANG_H);
   flushUI();
 }
 
