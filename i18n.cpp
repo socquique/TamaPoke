@@ -310,6 +310,38 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Geen sprites", "Zet ze op de SD",
     "Houd: stop",
   },
+  // ---------------- ZHT (Traditional Chinese, Taiwan) ----------------
+  {
+    "正在進化！", "好吃！", "它很喜歡！",
+    "肚子餓了！", "該洗澡了！", "累壞了...",
+    "好難過...", "有點胖了...", "是異色！！",
+    "心情很好", "謝謝！農場見", "它離家出走了...",
+    "拜拜！揮手告別...", "蛋", "傳說之蛋！？",
+    "稀有的蛋！", "摸摸蛋...", "動了！",
+    "快孵出來了！", "圖鑑 %u/151", "%s%s Lv.%u",
+    "放生%s？", "是", "否",
+    "擊中 %u 次", "力量 +%u", "新紀錄！",
+    "最佳：%u", "快點擊打！", "分數：%u",
+    "太好玩了！", "+快樂", "設定",
+    "小時", "分鐘", "上滑：返回",
+    "語言", "獎章！", "太棒了！",
+    "連續 %u 天！", "連續 %u  最高 %u", "羈絆",
+    "樹果？？？", "紅色樹果", "藍色樹果",
+    "綠色樹果", "%s  年齡 %lu 天", "點名字：改名",
+    "能力", "力量", "耐力",
+    "速度", "體重", "力量訓練",
+    "獎章 %d/%d", "點一下：返回", "名字：",
+    "點一下：返回", "飽食", "心情",
+    "精力", "清潔", "最佳 %u",
+    "成長", "Lv.%u", "%u分鐘後 Lv.%u",
+    "進化", "最終形態", "可以進化了！",
+    "全部40以上才能進化", "%u 級後進化", "照顧失誤：%u",
+    "聲音開", "聲音關", "進化！",
+    "%s想去農場養老了", "%s覺得被冷落了...", "要進化嗎？",
+    "保持原樣", "要送它去農場養老嗎？", "去農場養老",
+    "繼續在一起", "選擇你的初始寶可夢", "沒有圖片",
+    "請放進SD卡", "長觸離開"
+  },
 };
 
 // Nombres de medalla en sus tres longitudes [idioma][medalla].
@@ -323,6 +355,7 @@ static const char *const MED_NAME[LANG_COUNT][MED_COUNT] = {
   { "Lv.10", "Lv.25", "Lv.50", "きのみ", "7にち", "なかよし", "さいしゅう", "げんき" },
   { "Lv.10", "Lv.25", "Lv.50", "열매", "연속 7일", "유대", "최고 컨디션", "건강함" },
   { "Lv.10", "Lv.25", "Lv.50", "BES", "7 DAGEN", "BAND", "TOPVORM", "FIT" },
+  { "Lv.10", "Lv.25", "Lv.50", "樹果", "連續7天", "羈絆", "最終形態", "健康" },
 };
 static const char *const MED_LBL[LANG_COUNT][MED_COUNT] = {
   { "Nv10", "Nv25", "Nv50", "BAYA", "7DIAS", "VINC", "TOPE", "SANO" },
@@ -334,6 +367,7 @@ static const char *const MED_LBL[LANG_COUNT][MED_COUNT] = {
   { "Lv10", "Lv25", "Lv50", "きのみ", "7にち", "なかよし", "しんか", "げんき" },
   { "Lv10", "Lv25", "Lv50", "열매", "7일", "유대", "최고", "건강" },
   { "Lv10", "Lv25", "Lv50", "BES", "7DAG", "BAND", "TOP", "FIT" },
+  { "Lv10", "Lv25", "Lv50", "樹果", "7天", "羈絆", "最終", "健康" },
 };
 static const char *const MED_DSC[LANG_COUNT][MED_COUNT] = {
   { "NIVEL 10", "NIVEL 25", "NIVEL 50", "BAYA HALLADA",
@@ -354,6 +388,7 @@ static const char *const MED_DSC[LANG_COUNT][MED_COUNT] = {
     "연속 7일", "유대감 최대", "최종 진화", "건강함" },
   { "LEVEL 10", "LEVEL 25", "LEVEL 50", "BES GEVONDEN",
     "7 DAGEN OP RIJ", "MAX BAND", "EINDVORM", "IN VORM" },
+  { "等級 10", "等級 25", "等級 50", "找到樹果", "連續 7 天", "羈絆 MAX", "最終進化", "保持健康" },
 };
 
 const char *T(StrId id) { return STRINGS[gLang][id]; }
