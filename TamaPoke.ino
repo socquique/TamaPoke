@@ -34,7 +34,8 @@
 #define TP_SDA IIC_SDA
 #define TP_SCL IIC_SCL
 #endif
-#include <U8g2lib.h>  // fuentes CJK (japones); ver applyLangFont()
+#include <U8g2lib.h>  // fuentes CJK; ver applyLangFont()
+#include "zhfont.h"     // subset Traditional Chinese font (pinned donor generator)
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 #include "species.h"
@@ -270,7 +271,7 @@ static const int16_t STARTER_DEX[3] = { 1, 4, 7 };
 #define SND_PILL_W 96
 #define BRI_PILL_X (183 + UI_DX)         // pildora de brillo, centrada (cicla los niveles al tocar)
 #define BRI_PILL_W 100
-static const char *const LANG_CODES[LANG_COUNT] = { "ES", "EN", "FR", "DE", "IT", "PT", "JA", "KO", "NL" };
+static const char *const LANG_CODES[LANG_COUNT] = { "ES", "EN", "FR", "DE", "IT", "PT", "JA", "KO", "NL", "ZH-TW" };
 
 #define STARTER_LANG_W 140
 #define STARTER_LANG_H 44
@@ -1690,6 +1691,7 @@ int gFontAscent = 0;  // px del borde superior a la linea base, 0 = fuente clasi
 // japonesa. El ascenso si se mide en tiempo de ejecucion en applyLangFont().
 #define CJK_FONT_JA u8g2_font_unifont_t_japanese3
 #define CJK_FONT_KO u8g2_font_unifont_t_korean2
+#define CJK_FONT_ZHT u8g2_font_tp_zh16
 #define CJK_SIZE_DIV 2
 
 void setSize(uint8_t n) {
@@ -1718,7 +1720,7 @@ void applyLangFont() {
     gFontAscent = 0;
     return;
   }
-  gfx->setFont((gLang == LANG_KO) ? CJK_FONT_KO : CJK_FONT_JA);
+  gfx->setFont((gLang == LANG_KO) ? CJK_FONT_KO : (gLang == LANG_ZHT) ? CJK_FONT_ZHT : CJK_FONT_JA);
   gfx->setUTF8Print(true);     // las cadenas CJK son UTF-8 multibyte
   int16_t x1, y1;
   uint16_t w, h;

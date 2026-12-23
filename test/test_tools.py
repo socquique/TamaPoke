@@ -4,6 +4,7 @@
   python3 test/test_tools.py
 """
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -32,7 +33,7 @@ class TestToolsCompile(unittest.TestCase):
     def test_los_scripts_ejecutables_declaran_shebang(self):
         for name in sorted(f for f in os.listdir(TOOLS) if f.endswith('.py')):
             path = os.path.join(TOOLS, name)
-            if not os.access(path, os.X_OK):
+            if os.name == 'nt' or not os.access(path, os.X_OK):
                 continue
             with open(path) as fh:
                 self.assertTrue(fh.readline().startswith('#!'),
@@ -123,7 +124,7 @@ class TestDexData(unittest.TestCase):
         # minusculas en los nombres); el japones y el coreano con una fuente
         # U8g2 y van en UTF-8, asi que ni son ASCII ni tienen mayusculas que
         # comprobar.
-        LATINOS, CJK = ('fr', 'de'), ('ja', 'ko')
+        LATINOS, CJK = ('fr', 'de'), ('ja', 'ko', 'zht')
         for num, langs in self.NAMES.items():
             self.assertIn(num, self.byNum, f'nombre traducido de una especie inexistente: {num}')
             for lang, name in langs.items():
@@ -137,6 +138,54 @@ class TestDexData(unittest.TestCase):
                     # el limite util son CARACTERES, no bytes: en UTF-8 cada kana o silaba hangul ocupa 3
                     self.assertLessEqual(len(name), 8, f'{num} {lang} no cabe en pantalla: {name}')
 
+
+class TestTraditionalChinesePort(unittest.TestCase):
+    def test_zht_pokedex_uses_the_supported_gen1_total(self):
+        import test_i18n_formats as fmt
+        source = Path(os.path.join(ROOT, 'i18n.cpp')).read_text(encoding='utf-8')
+        rows = fmt.extract_table(source, 'STRINGS', len(fmt.LANGS))
+        self.assertEqual(rows[-1][19], '"圖鑑 %u/151"')
+
+    def test_zht_medals_keep_the_runtime_medal_order_and_meaning(self):
+        import test_i18n_formats as fmt
+        source = Path(os.path.join(ROOT, 'i18n.cpp')).read_text(encoding='utf-8')
+        expected = {
+            'MED_NAME': ['Lv.10', 'Lv.25', 'Lv.50', '樹果', '連續7天', '羈絆', '最終形態', '健康'],
+            'MED_LBL': ['Lv10', 'Lv25', 'Lv50', '樹果', '7天', '羈絆', '最終', '健康'],
+            'MED_DSC': ['等級 10', '等級 25', '等級 50', '找到樹果',
+                        '連續 7 天', '羈絆 MAX', '最終進化', '保持健康'],
+        }
+        for table, values in expected.items():
+            rows = fmt.extract_table(source, table, len(fmt.LANGS))
+            self.assertEqual([s[1:-1] for s in rows[-1]], values, table)
+
+    def test_language_is_appended_without_renumbering_saved_values(self):
+        src = Path(os.path.join(ROOT, 'i18n.h')).read_text(encoding='utf-8')
+        enum = re.search(r'enum Lang[^\{]*\{(.*?)\}', src, re.S).group(1)
+        names = [x.strip().split('=')[0].strip() for x in enum.split(',')]
+        self.assertEqual(names, ['LANG_ES', 'LANG_EN', 'LANG_FR', 'LANG_DE', 'LANG_IT', 'LANG_PT', 'LANG_JA', 'LANG_KO', 'LANG_NL', 'LANG_ZHT', 'LANG_COUNT'])
+        self.assertIn('(l) == LANG_ZHT', src)
+
+    def test_all_gen1_species_have_official_taiwan_names(self):
+        from dex_names import LOCAL_NAMES
+        self.assertEqual(sum('zht' in LOCAL_NAMES[n] for n in range(1, 152)), 151)
+        self.assertEqual(LOCAL_NAMES[1]['zht'], '妙蛙種子')
+        self.assertEqual(LOCAL_NAMES[25]['zht'], '皮卡丘')
+        self.assertEqual(LOCAL_NAMES[122]['zht'], '魔牆人偶')
+        self.assertEqual(LOCAL_NAMES[151]['zht'], '夢幻')
+
+    def test_traditional_chinese_ui_and_font_are_complete(self):
+        import test_i18n_formats as fmt
+        self.assertEqual(fmt.LANGS[-1], 'ZHT')
+        source = Path(os.path.join(ROOT, 'i18n.cpp')).read_text(encoding='utf-8')
+        rows = fmt.extract_table(source, 'STRINGS', len(fmt.LANGS))
+        self.assertEqual(len(rows[-1]), 86)
+        self.assertTrue(Path(os.path.join(ROOT, 'zhfont.h')).exists())
+        chars = set(Path(os.path.join(TOOLS, 'zh_font_chars.txt')).read_text(encoding='utf-8'))
+        used = {c for c in ''.join(rows[-1]) if ord(c) > 127}
+        from dex_names import LOCAL_NAMES
+        used.update(c for n in range(1, 152) for c in LOCAL_NAMES[n]['zht'] if ord(c) > 127)
+        self.assertFalse(used - chars, f'missing glyphs: {sorted(used - chars)}')
 
 class TestGeneratedFiles(unittest.TestCase):
     """dex.h esta generado: si no coincide con su generador, alguien lo edito a mano."""
@@ -157,8 +206,42 @@ class TestGeneratedFiles(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_zh_font_generator_is_self_contained_and_byte_reproducible(self):
+        with tempfile.TemporaryDirectory(prefix='tamapoke-font-') as tmp:
+            header = os.path.join(tmp, 'zhfont.h')
+            chars = os.path.join(tmp, 'zh_font_chars.txt')
+            r = subprocess.run([
+                sys.executable, os.path.join(TOOLS, 'make_zh_font.py'),
+                '--output-header', header, '--output-chars', chars,
+            ], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f'make_zh_font.py failed:\n{r.stdout}\n{r.stderr}')
+            self.assertEqual(Path(header).read_bytes(), Path(os.path.join(ROOT, 'zhfont.h')).read_bytes())
+            self.assertEqual(Path(chars).read_bytes(), Path(os.path.join(TOOLS, 'zh_font_chars.txt')).read_bytes())
+
+    def test_zh_font_source_and_license_are_vendored_and_attributed(self):
+        source = Path(os.path.join(TOOLS, 'fonts', 'unifont-16.0.04.bdf.gz'))
+        license_file = Path(os.path.join(TOOLS, 'fonts', 'OFL-1.1.txt'))
+        self.assertTrue(source.is_file(), 'pinned Unifont source is missing')
+        self.assertTrue(license_file.is_file(), 'SIL OFL license is missing')
+        license_text = license_file.read_text(encoding='utf-8')
+        self.assertIn('SIL OPEN FONT LICENSE', license_text)
+        self.assertIn('Version 1.1 - 26 February 2007', license_text)
+        copyright_notice = (
+            'Copyright (C) 1998-2025 Roman Czyborra, Paul Hardy, Qianqian Fang, '
+            'Andrew Miller, Johnnie Weaver, David Corbett, Nils Moskopp, '
+            'Rebecca Bettencourt, Minseo Lee, Ho-Seok Ee, et al. License: SIL '
+            'Open Font License version 1.1 and GPLv2+: GNU GPL version 2 or later '
+            '<http://gnu.org/licenses/gpl.html> with the GNU Font Embedding Exception.'
+        )
+        credits = Path(os.path.join(ROOT, 'CREDITS.md')).read_text(encoding='utf-8')
+        self.assertIn('GNU Unifont 16.0.04', credits)
+        self.assertIn('4a1689c0065666ac70e1310420ce67d7fa3dcf83c1a2e1e6b2c115aa22deb3cf', credits)
+        self.assertIn(copyright_notice, credits)
+        generated_header = Path(os.path.join(ROOT, 'zhfont.h')).read_text(encoding='utf-8')
+        self.assertIn(copyright_notice, generated_header)
+
     def test_los_ficheros_generados_avisan_de_que_lo_son(self):
-        for name in ('dex.h', 'species.h'):
+        for name in ('dex.h', 'species.h', 'zhfont.h'):
             with open(os.path.join(ROOT, name)) as fh:
                 head = fh.read(400)
             self.assertIn('GENERADO', head, f'{name} deberia decir que esta generado')
